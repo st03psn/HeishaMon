@@ -96,6 +96,7 @@ struct settingsStruct {
   gpioSettingsStruct gpioSettings;
 };
 
+#define SETTINGS_VALUE_MAX 512 // the longest value cacheSettings() keeps of one settings form field
 struct websettings_t {
   String name;
   String value;

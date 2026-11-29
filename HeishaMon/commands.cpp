@@ -283,9 +283,10 @@ unsigned int set_smart_grid_mode(char *msg, char *log_msg) {
   String set_pcb_string(msg);
   int set_pcb_value = set_pcb_string.toInt();
 
-  if (set_pcb_value < 4) {
+  if (set_pcb_value >= 0 && set_pcb_value <= OPT_CHOICE_MAX) { // a negative value would set the other bits of byte 6
     return set_byte_6(set_pcb_value, 0b11, 4, log_msg, __FUNCTION__);
   } else {
+    snprintf_P(log_msg, 256, PSTR("SetSmartGridMode ignored: expected 0..%d"), OPT_CHOICE_MAX);
     return 0;
   }
 }
@@ -294,9 +295,10 @@ unsigned int set_external_thermostat_1_state(char *msg, char *log_msg) {
   String set_pcb_string(msg);
   int set_pcb_value = set_pcb_string.toInt();
 
-  if (set_pcb_value < 4) {
+  if (set_pcb_value >= 0 && set_pcb_value <= OPT_CHOICE_MAX) { // a negative value would set the other bits of byte 6
     return set_byte_6(set_pcb_value, 0b11, 2, log_msg, __FUNCTION__);
   } else {
+    snprintf_P(log_msg, 256, PSTR("SetExternalThermostat1State ignored: expected 0..%d"), OPT_CHOICE_MAX);
     return 0;
   }
 }
@@ -305,9 +307,10 @@ unsigned int set_external_thermostat_2_state(char *msg, char *log_msg) {
   String set_pcb_string(msg);
   int set_pcb_value = set_pcb_string.toInt();
 
-  if (set_pcb_value < 4) {
+  if (set_pcb_value >= 0 && set_pcb_value <= OPT_CHOICE_MAX) { // a negative value would set the other bits of byte 6
     return set_byte_6(set_pcb_value, 0b11, 0, log_msg, __FUNCTION__);
   } else {
+    snprintf_P(log_msg, 256, PSTR("SetExternalThermostat2State ignored: expected 0..%d"), OPT_CHOICE_MAX);
     return 0;
   }
 }
@@ -422,8 +425,9 @@ uint8_t command_run(const char *name, char *msg, bool (*send_command)(byte*, int
 
 // Would command_run() accept this payload? For the failsafe command list on the settings page: a main command is
 // built (not sent) as command_run() would, an installer command as if the installer commands were allowed (the
-// same form may switch them on). An optional PCB command is only checked by name: its function sets the state.
-uint8_t command_check(const char *name, const char *value) {
+// same form may switch them on). An optional PCB command is refused while optionalPCB is off and checked against
+// the range of its row (its function would set the state, so it is not called): what the function accepts.
+uint8_t command_check(const char *name, const char *value, bool optionalPCB) {
   for (unsigned int i = 0; i < sizeof(commands) / sizeof(commands[0]); i++) {
     cmdStruct tmp;
     memcpy_P(&tmp, &commands[i], sizeof(tmp));
@@ -440,7 +444,14 @@ uint8_t command_check(const char *name, const char *value) {
   for (unsigned int i = 0; i < sizeof(optionalCommands) / sizeof(optionalCommands[0]); i++) {
     optCmdStruct tmp;
     memcpy_P(&tmp, &optionalCommands[i], sizeof(tmp));
-    if (strcmp(name, tmp.name) == 0) return HAIF_CMD_ACCEPTED;
+    if (strcmp(name, tmp.name) == 0) {
+      if (!optionalPCB) return HAIF_CMD_OPTIONAL_PCB_OFF;
+      if (tmp.maximum >= 0) {
+        const long number = atol(value); // as String::toInt() in the function
+        if (number < 0 || number > tmp.maximum) return HAIF_CMD_INVALID_VALUE;
+      }
+      return HAIF_CMD_ACCEPTED;
+    }
   }
   return HAIF_CMD_UNKNOWN;
 }

@@ -176,6 +176,7 @@ SHIM = r"""
 #include <cstdlib>
 #include <cstring>
 #include <cstdio>
+#include <cmath>
 #include <string>
 #include <vector>
 using byte = unsigned char;
@@ -187,6 +188,7 @@ struct String {
   std::string s;
   String(const char *c) : s(c ? c : "") {}
   long toInt() const { return atol(s.c_str()); }
+  float toFloat() const { return (float)atof(s.c_str()); }
 };
 #include "flowlimit.h"
 #include "haif.h"
@@ -384,9 +386,16 @@ RESULTS = r"""
     assert(command_run("SetAntiFreezeMode", v2, send_command, log_message, false) == HAIF_CMD_INVALID_VALUE && send_count == 3);
     assert(command_run("SetAntiFreezeMode", v1, send_command, log_message, false) == HAIF_CMD_ACCEPTED && send_count == 4);
     setInstallerCommandsAllowed(false);
-    // optional PCB commands (the set_* functions are stubs returning 0 here: refused)
+    // optional PCB commands: only with the emulation on, nothing is sent (it goes with the next PCB answer)
+    char v9[] = "9", vm1[] = "-1";
     assert(command_run("SetSmartGridMode", v1, send_command, log_message, false) == HAIF_CMD_OPTIONAL_PCB_OFF);
-    assert(command_run("SetSmartGridMode", v1, send_command, log_message, true) == HAIF_CMD_INVALID_VALUE && send_count == 4);
+    assert(command_run("SetSmartGridMode", v1, send_command, log_message, true) == HAIF_CMD_ACCEPTED && send_count == 4);
+    assert(command_run("SetSmartGridMode", v9, send_command, log_message, true) == HAIF_CMD_INVALID_VALUE && send_count == 4);
+    // a negative value is refused and leaves the other bits of byte 6 alone
+    byte before = optionalPCBQuery[6];
+    assert(command_run("SetSmartGridMode", vm1, send_command, log_message, true) == HAIF_CMD_INVALID_VALUE && optionalPCBQuery[6] == before);
+    assert(command_run("SetExternalThermostat1State", vm1, send_command, log_message, true) == HAIF_CMD_INVALID_VALUE && optionalPCBQuery[6] == before);
+    assert(command_run("SetExternalThermostat2State", vm1, send_command, log_message, true) == HAIF_CMD_INVALID_VALUE && optionalPCBQuery[6] == before);
     // built, but send_command() refused it (listen only, buffer full)
     send_ok = false;
     assert(command_run("SetQuietMode", v1, send_command, log_message, false) == HAIF_CMD_NOT_SENT && send_count == 5);
@@ -396,16 +405,34 @@ RESULTS = r"""
     send_heatpump_command(topic, v1, send_command, log_message, false);
     assert(send_count == 6);
     // the dry run sends nothing and leaves the installer lock as it is
-    assert(command_check("SetNoSuchThing", "1") == HAIF_CMD_UNKNOWN);
-    assert(command_check("SetSterilizationTemp", "54") == HAIF_CMD_INVALID_VALUE);
-    assert(command_check("SetSterilizationTemp", "55") == HAIF_CMD_ACCEPTED);
-    assert(command_check("SetZ1HeatRequestTemperature", "0") == HAIF_CMD_ACCEPTED);
-    assert(command_check("SetAntiFreezeMode", "1") == HAIF_CMD_ACCEPTED);
-    assert(command_check("SetAntiFreezeMode", "2") == HAIF_CMD_INVALID_VALUE);
-    assert(command_check("SetSmartGridMode", "1") == HAIF_CMD_ACCEPTED);
-    assert(command_check("SetQuietMode", "0123456789012345678901234567890123456789012345678901234567890123456789") == HAIF_CMD_INVALID_VALUE);
+    assert(command_check("SetNoSuchThing", "1", true) == HAIF_CMD_UNKNOWN);
+    assert(command_check("SetSterilizationTemp", "54", false) == HAIF_CMD_INVALID_VALUE);
+    assert(command_check("SetSterilizationTemp", "55", false) == HAIF_CMD_ACCEPTED);
+    assert(command_check("SetZ1HeatRequestTemperature", "0", false) == HAIF_CMD_ACCEPTED);
+    assert(command_check("SetAntiFreezeMode", "1", false) == HAIF_CMD_ACCEPTED);
+    assert(command_check("SetAntiFreezeMode", "2", false) == HAIF_CMD_INVALID_VALUE);
+    assert(command_check("SetSmartGridMode", "1", false) == HAIF_CMD_OPTIONAL_PCB_OFF);
+    assert(command_check("SetSmartGridMode", "1", true) == HAIF_CMD_ACCEPTED);
+    assert(command_check("SetSmartGridMode", "9", true) == HAIF_CMD_INVALID_VALUE);
+    assert(command_check("SetSmartGridMode", "-1", true) == HAIF_CMD_INVALID_VALUE);
+    assert(command_check("SetQuietMode", "0123456789012345678901234567890123456789012345678901234567890123456789", false) == HAIF_CMD_INVALID_VALUE);
     assert(send_count == 6);
     assert(command_run("SetAntiFreezeMode", v1, send_command, log_message, false) == HAIF_CMD_INSTALLER_LOCKED);
+    // the dry run of an optional PCB command says what its real function does, without calling it
+    const char *payloads[] = { "-5", "-1", "0", "1", "2", "3", "4", "9", "255", "abc", "", "1.5", "21.5", "-0" };
+    for (unsigned int i = 0; i < sizeof(optionalCommands) / sizeof(optionalCommands[0]); i++) {
+      for (const char *p : payloads) {
+        byte saved[sizeof(optionalPCBQuery)];
+        memcpy(saved, optionalPCBQuery, sizeof(saved));
+        uint8_t checked = command_check(optionalCommands[i].name, p, true);
+        assert(memcmp(saved, optionalPCBQuery, sizeof(saved)) == 0);  // no side effect
+        char payload[16];
+        strcpy(payload, p);
+        uint8_t ran = command_run(optionalCommands[i].name, payload, send_command, log_message, true);
+        if (checked != ran) { printf("FAIL optional %s '%s': check %d, run %d\n", optionalCommands[i].name, p, checked, ran); exit(1); }
+        memcpy(optionalPCBQuery, saved, sizeof(saved));
+      }
+    }
   }
 """
 
@@ -420,9 +447,10 @@ def main():
         assert f"| {name} |" in docs or f"`{name}`" in docs or name in docs, name
 
     template = re.search(r"byte panasonicSendQuery\[\].*?\};", source, re.S)[0]
+    # the main command encoders and the real optional PCB setters (they only change optionalPCBQuery[])
     encoder = source[
-        source.index("static bool installerCommandsAllowed") : source.index(
-            "//start of optional pcb commands"
+        source.index("static unsigned int temp2hex") : source.index(
+            "void send_heatpump_command("
         )
     ]
     # SetCurves needs ArduinoJson, which the host build doesn't have
@@ -431,12 +459,8 @@ def main():
         + "unsigned int set_curves(char *, unsigned char *, char *) { return 0; }\n"
         + encoder[encoder.index("unsigned int set_zones(") :]
     )
-    stubs = [
-        f"unsigned int {name}({args}) {{ return 0; }}"
-        for name, args in re.findall(
-            r"unsigned int (set_\w+)\((char \*msg, char \*log_msg)\);", header
-        )
-    ]
+    template += re.search(r"byte optionalPCBQuery\[\] = \{.*?\};", source, re.S)[0]
+    stubs = []
     dispatcher = source[
         source.index("void send_heatpump_command(") : source.index(
             "// The optional PCB state is saved"

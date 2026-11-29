@@ -273,6 +273,7 @@ int failsafe_list_parse(const char *list, failsafe_entry_t entry, void *ctx, cha
 
 struct listCheck {
   failsafe_check_t check;
+  void *ctx;
   char *err;
   size_t err_size;
   bool ok;
@@ -280,7 +281,7 @@ struct listCheck {
 
 static bool checkEntry(const char *name, char *value, void *ctx) {
   struct listCheck *c = (struct listCheck *)ctx;
-  const uint8_t result = c->check(name, value);
+  const uint8_t result = c->check(name, value, c->ctx);
   if (result == HAIF_CMD_ACCEPTED) return true;
   char reason[HAIF_REASON_LEN];
   haif_reason(result, reason, sizeof(reason));
@@ -289,8 +290,19 @@ static bool checkEntry(const char *name, char *value, void *ctx) {
   return false;
 }
 
-bool failsafe_list_valid(const char *list, failsafe_check_t check, char *err, size_t err_size) {
-  struct listCheck c = { check, err, err_size, true };
+bool failsafe_list_valid(const char *list, failsafe_check_t check, void *ctx, char *err, size_t err_size) {
+  struct listCheck c = { check, ctx, err, err_size, true };
   if (failsafe_list_parse(list, checkEntry, &c, err, err_size) < 0) return false;
   return c.ok;
+}
+
+void failsafe_restart(struct failsafe_t *fs, uint32_t now) {
+  if (fs->state == FAILSAFE_ARMED) fs->last = now;
+}
+
+void haif_log_safe(char *text) {
+  for (; *text != '\0'; text++) {
+    const unsigned char c = (unsigned char)*text;
+    if (c < 0x20 || c == 0x7f || c == '"' || c == '\\') *text = '?';
+  }
 }

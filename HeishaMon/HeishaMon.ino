@@ -736,6 +736,7 @@ static bool applyFailsafeEntry(const char *name, char *value, void *ctx) {
   haif_reason(result, reason, sizeof(reason));
   char msg[FAILSAFE_NAME_MAX + FAILSAFE_VALUE_MAX + HAIF_REASON_LEN + 24];
   snprintf_P(msg, sizeof(msg), PSTR("Failsafe: %s=%s %s"), name, value, reason);
+  haif_log_safe(msg); // the value is outside text (e.g. SetCurves JSON)
   log_message(msg);
   return true; // the next entry also when this one was refused
 }
@@ -749,6 +750,7 @@ void failsafeLoop() {
     log_message(msg);
     int count = failsafe_list_parse(heishamonSettings.failsafeCommands, applyFailsafeEntry, NULL, msg, sizeof(msg));
     if (count < 0) {
+      haif_log_safe(msg); // echoes the list
       log_message(msg); // only a list from an older config.json can be invalid: the settings page checks it
     } else if (count == 0) {
       log_message(_F("Failsafe: the command list is empty, nothing sent"));

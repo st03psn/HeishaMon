@@ -308,6 +308,22 @@ static void testFailsafe() {
   failsafe_heartbeat(&fs, 10);
   CHECK(failsafe_update(&fs, false, 15, 20) == 0);
   CHECK(failsafe_update(&fs, false, 15, 10 + 20 * 60000) == 0 && fs.state == FAILSAFE_DISABLED);
+  // saving the settings while armed: the (new, shorter) timeout counts from the save, not from the last heartbeat
+  failsafe_init(&fs);
+  failsafe_update(&fs, true, 60, 0);
+  failsafe_heartbeat(&fs, 0);
+  CHECK(failsafe_update(&fs, true, 60, 30 * 60000) == 0);
+  failsafe_restart(&fs, 30 * 60000);  // timeout lowered to 15 minutes, 30 minutes after the heartbeat
+  CHECK(failsafe_update(&fs, true, 15, 30 * 60000) == 0 && fs.state == FAILSAFE_ARMED);
+  CHECK(failsafe_update(&fs, true, 15, 45 * 60000 - 1) == 0);
+  CHECK(failsafe_update(&fs, true, 15, 45 * 60000) == 1);
+  // not while waiting or triggered: a save never arms it
+  failsafe_restart(&fs, 50 * 60000);
+  CHECK(fs.state == FAILSAFE_TRIGGERED && failsafe_update(&fs, true, 15, 100 * 60000) == 0);
+  failsafe_init(&fs);
+  failsafe_update(&fs, true, 15, 0);
+  failsafe_restart(&fs, 0);
+  CHECK(fs.state == FAILSAFE_WAITING && failsafe_update(&fs, true, 15, 100 * 60000) == 0);
   // the timeout is clamped
   CHECK(failsafe_timeout(0) == FAILSAFE_TIMEOUT_DEFAULT && failsafe_timeout(-5) == FAILSAFE_TIMEOUT_DEFAULT);
   CHECK(failsafe_timeout(1) == 2 && failsafe_timeout(2) == 2 && failsafe_timeout(1440) == 1440 && failsafe_timeout(1441) == 1440 && failsafe_timeout(100000) == 1440);
@@ -336,7 +352,9 @@ static int parse(const char *list, std::string *err = nullptr) {
   if (err) *err = buffer;
   return n;
 }
-static uint8_t fakeCheck(const char *name, const char *value) {
+static int checkCtx = 7;
+static uint8_t fakeCheck(const char *name, const char *value, void *ctx) {
+  CHECK(ctx == (void *)&checkCtx);
   uint8_t result = resultFor(name);
   if (result == HAIF_CMD_ACCEPTED && strcmp(name, "SetQuietMode") == 0 && strcmp(value, "9") == 0) return HAIF_CMD_INVALID_VALUE;
   return result == HAIF_CMD_INSTALLER_LOCKED || result == HAIF_CMD_OPTIONAL_PCB_OFF || result == HAIF_CMD_NOT_SENT ? HAIF_CMD_ACCEPTED : result;
@@ -373,17 +391,25 @@ static void testList() {
   CHECK(parse(tooLong.c_str()) == -1);
   // the check of the settings page
   char buffer[128];
-  CHECK(failsafe_list_valid("", fakeCheck, buffer, sizeof(buffer)));
-  CHECK(failsafe_list_valid("SetZ1HeatRequestTemperature=0;SetQuietMode=0", fakeCheck, buffer, sizeof(buffer)));
-  CHECK(failsafe_list_valid("SetAntiFreezeMode=1;SetSmartGridMode=1", fakeCheck, buffer, sizeof(buffer)));
-  CHECK(!failsafe_list_valid("SetQuietMode=0;SetNoSuch=1", fakeCheck, buffer, sizeof(buffer)));
+  CHECK(failsafe_list_valid("", fakeCheck, &checkCtx, buffer, sizeof(buffer)));
+  CHECK(failsafe_list_valid("SetZ1HeatRequestTemperature=0;SetQuietMode=0", fakeCheck, &checkCtx, buffer, sizeof(buffer)));
+  CHECK(failsafe_list_valid("SetAntiFreezeMode=1;SetSmartGridMode=1", fakeCheck, &checkCtx, buffer, sizeof(buffer)));
+  CHECK(!failsafe_list_valid("SetQuietMode=0;SetNoSuch=1", fakeCheck, &checkCtx, buffer, sizeof(buffer)));
   CHECK_EQ(buffer, "SetNoSuch=1: unknown_command");
-  CHECK(!failsafe_list_valid("SetQuietMode=9", fakeCheck, buffer, sizeof(buffer)));
+  CHECK(!failsafe_list_valid("SetQuietMode=9", fakeCheck, &checkCtx, buffer, sizeof(buffer)));
   CHECK_EQ(buffer, "SetQuietMode=9: invalid_value");
-  CHECK(!failsafe_list_valid("SetSterilizationTemp=54", fakeCheck, buffer, sizeof(buffer)));
+  CHECK(!failsafe_list_valid("SetSterilizationTemp=54", fakeCheck, &checkCtx, buffer, sizeof(buffer)));
   CHECK_EQ(buffer, "SetSterilizationTemp=54: invalid_value");
-  CHECK(!failsafe_list_valid("SetQuietMode", fakeCheck, buffer, sizeof(buffer)));
+  CHECK(!failsafe_list_valid("SetQuietMode", fakeCheck, &checkCtx, buffer, sizeof(buffer)));
   CHECK(strstr(buffer, "expected Name=Value") != NULL);
+
+  // log lines with outside text: no '"', '\\' or control characters (they break the websocket JSON)
+  char line[] = "Failsafe: SetCurves={\"zone1\":1} a\\b\tc\nd\x7f ok";
+  haif_log_safe(line);
+  CHECK_EQ(line, "Failsafe: SetCurves={?zone1?:1} a?b?c?d? ok");
+  char plain[] = "Failsafe: SetQuietMode=0 accepted";
+  haif_log_safe(plain);
+  CHECK_EQ(plain, "Failsafe: SetQuietMode=0 accepted");
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -462,7 +488,7 @@ static void testGlueFailsafe() {
   // switched on: 3, never fires without a heartbeat
   heishamonSettings.failsafe = true;
   heishamonSettings.failsafeTimeout = 15;
-  strcpy(heishamonSettings.failsafeCommands, "SetZ1HeatRequestTemperature=0;SetNoSuch=1;SetQuietMode=0");
+  strcpy(heishamonSettings.failsafeCommands, "SetZ1HeatRequestTemperature=0;SetNoSuch=1;SetQuietMode=0;SetCurves={\"a\":1}");
   failsafeLoop();
   CHECK(sent.size() == 3 && sent[2].payload == "3");
   for (int i = 0; i < 48 * 60; i++) {
@@ -484,22 +510,25 @@ static void testGlueFailsafe() {
   CHECK(runs.empty());
   nowMs += 1;
   failsafeLoop();
-  CHECK(runs.size() == 3);
-  if (runs.size() == 3) {
+  CHECK(runs.size() == 4);
+  if (runs.size() == 4) {
     CHECK(runs[0].name == "SetZ1HeatRequestTemperature" && runs[0].value == "0" && !runs[0].optionalPCB);
     CHECK(runs[1].name == "SetNoSuch" && runs[2].name == "SetQuietMode" && runs[2].value == "0");
+    CHECK(runs[3].name == "SetCurves" && runs[3].value == "{\"a\":1}");  // the command gets the real value
   }
-  bool logged = false, loggedUnknown = false;
+  bool logged = false, loggedUnknown = false, loggedCurves = false;
   for (auto &l : logs) {
     logged |= l.find("Failsafe: no heartbeat for 15 minutes") != std::string::npos;
+    loggedCurves |= l == "Failsafe: SetCurves={?a?:1} accepted";
     loggedUnknown |= l == "Failsafe: SetNoSuch=1 unknown_command";
+    CHECK(l.find('"') == std::string::npos);
   }
-  CHECK(logged && loggedUnknown);
+  CHECK(logged && loggedUnknown && loggedCurves);
   for (int i = 0; i < 600; i++) {
     nowMs += 60000;
     failsafeLoop();
   }
-  CHECK(runs.size() == 3);
+  CHECK(runs.size() == 4);
   // back: 2 is published (on connect, and by the poll)
   connectedNow = true;
   sent.clear();
@@ -508,12 +537,12 @@ static void testGlueFailsafe() {
   // re-armed by the next heartbeat, nothing restored
   failsafe_heartbeat(&failsafe, nowMs);
   failsafeLoop();
-  CHECK(sent.size() == 2 && sent[1].payload == "1" && runs.size() == 3);
+  CHECK(sent.size() == 2 && sent[1].payload == "1" && runs.size() == 4);
   // the optional PCB setting is passed on
   heishamonSettings.optionalPCB = true;
   nowMs += 15 * 60000;
   failsafeLoop();
-  CHECK(runs.size() == 6 && runs[3].optionalPCB);
+  CHECK(runs.size() == 8 && runs[4].optionalPCB);
   heishamonSettings.optionalPCB = false;
   // an empty list: logged, nothing sent
   strcpy(heishamonSettings.failsafeCommands, "");
@@ -521,8 +550,15 @@ static void testGlueFailsafe() {
   logs.clear();
   nowMs += 15 * 60000;
   failsafeLoop();
-  CHECK(runs.size() == 6 && failsafe.state == FAILSAFE_TRIGGERED);
+  CHECK(runs.size() == 8 && failsafe.state == FAILSAFE_TRIGGERED);
   CHECK(!logs.empty() && logs.back() == "Failsafe: the command list is empty, nothing sent");
+  // an invalid list (only from an older config.json) is logged without its quotes
+  strcpy(heishamonSettings.failsafeCommands, "SetQuietMode\"x");
+  failsafe_heartbeat(&failsafe, nowMs);
+  logs.clear();
+  nowMs += 15 * 60000;
+  failsafeLoop();
+  CHECK(runs.size() == 8 && logs.size() == 2 && logs[1].find('"') == std::string::npos && logs[1].find("SetQuietMode?x") != std::string::npos);
   // switched off: 0
   heishamonSettings.failsafe = false;
   sent.clear();

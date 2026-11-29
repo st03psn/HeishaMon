@@ -97,7 +97,15 @@ typedef bool (*failsafe_entry_t)(const char *name, char *value, void *ctx);
 int failsafe_list_parse(const char *list, failsafe_entry_t entry, void *ctx, char *err, size_t err_size);
 // Checks the list for the settings page: the syntax, and every entry with check() (command_check(): HAIF_CMD_*).
 // Returns true when all entries are HAIF_CMD_ACCEPTED, else false and err says which entry and why.
-typedef uint8_t (*failsafe_check_t)(const char *name, const char *value);
-bool failsafe_list_valid(const char *list, failsafe_check_t check, char *err, size_t err_size);
+typedef uint8_t (*failsafe_check_t)(const char *name, const char *value, void *ctx);
+bool failsafe_list_valid(const char *list, failsafe_check_t check, void *ctx, char *err, size_t err_size);
+
+// The settings were saved: while armed the timeout starts again now, so a shorter timeout does not fire at once
+// because the last heartbeat is already older than the new timeout.
+void failsafe_restart(struct failsafe_t *fs, uint32_t now);
+
+// For a log line that echoes outside text (command list, payloads): '"', '\' and control characters become '?'.
+// log_message() puts the line unescaped into a JSON string for the websocket.
+void haif_log_safe(char *text);
 
 #endif

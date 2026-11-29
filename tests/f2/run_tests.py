@@ -105,6 +105,23 @@ for board in ("ESP8266", "ESP32"):
     )
     subprocess.run([str(executable)], check=True)
 
+# the settings form through the real webserver: long values in pieces, joined by the real cacheSettings()
+wf = files["wf"]
+(OUT / "cache.inc").write_text(function(wf, "int cacheSettings(struct webserver_t *client, struct arguments_t * args) {"))
+(OUT / "settings_value_max.inc").write_text(re.search(r"^#define SETTINGS_VALUE_MAX \d+", files["wfh"], re.M).group(0) + "\n")
+WEBSERVER_TESTS = ROOT / "tests" / "webserver"
+for size in (128, 512):  # WEBSERVER_BUFFER_SIZE of the ESP8266 and of the ESP32
+    executable = OUT / f"test_cache_{size}"
+    subprocess.run(
+        [compiler, "-std=c++17", "-g", "-O1", "-Wall", "-Wno-write-strings", "-Wno-unused-function", "-Wno-register",
+         "-fsanitize=address,undefined", "-fno-sanitize-recover=undefined", f"-DWEBSERVER_BUFFER_SIZE={size}",
+         "-I" + str(WEBSERVER_TESTS / "stubs"), "-I" + str(COMMON), "-I" + str(HERE), str(HERE / "test_cache.cpp")]
+        + [str(COMMON / n) for n in ("webserver.cpp", "strnstr.cpp", "strncasestr.cpp", "base64.cpp", "sha1.cpp", "haif.cpp")]
+        + ["-isystem", str(include), "-Wno-maybe-uninitialized", "-o", str(executable)],
+        check=True,
+    )
+    subprocess.run([str(executable)], check=True)
+
 SECRETS = re.compile(r"password|passwd|apikey|api_key|secret|hash|wifi_ssid|mqtt_username|mqtt_server", re.I)
 
 
@@ -198,8 +215,21 @@ def glue_errors(f: dict) -> list:
          "settingsToJson(): the three failsafe settings")
     need(wf, r'jsonDoc\[F\("failsafe"\)\] = String\("disabled"\);', "saveSettings(): an unticked failsafe box is off")
     need(wf, r'"failsafe_timeout"\) == 0\) \{\s*jsonDoc\[F\("failsafe_timeout"\)\] = failsafe_timeout\(atol\(tmp->value\.c_str\(\)\)\);', "saveSettings(): the timeout, clamped")
-    need(wf, r'if \(failsafe_list_valid\(tmp->value\.c_str\(\), command_check, err, sizeof\(err\)\)\) \{\s*jsonDoc\[F\("failsafe_commands"\)\] = tmp->value;\s*\} else \{\s*failsafeListRejected = true;',
-         "saveSettings(): the command list checked against the command tables, a refused list is not stored")
+    need(wf, r'"failsafe_commands"\) == 0\) \{\s*failsafe_commands = tmp->value\.c_str\(\);', "saveSettings(): the posted command list is kept for the check after the loop")
+    need(wf, r'bool optionalPCB = jsonDoc\[F\("optionalPCB"\)\] == "enabled";\s*char err\[128\];\s*if \(failsafe_list_valid\(failsafe_commands, checkFailsafeEntry, &optionalPCB, err, sizeof\(err\)\)\) \{\s*jsonDoc\[F\("failsafe_commands"\)\] = failsafe_commands;\s*\} else \{\s*failsafeListRejected = true;',
+         "saveSettings(): the command list checked against the command tables with the optional PCB setting of the form, a refused list is not stored")
+    need(wf, r"return command_check\(name, value, \*\(const bool \*\)ctx\);", "checkFailsafeEntry(): command_check() with the optional PCB setting")
+    need(wf, r'loadSettings\(heishamonSettings\); //load config file to current settings\s*failsafe_restart\(&failsafe, millis\(\)\);', "saveSettings(): the timeout starts again on a save")
+    for where, pattern in (("wf", r'PSTR\("Failsafe command list not saved, the previous one is kept: %s"\), err\);\s*haif_log_safe\(msg\);'),
+                           ("ino", r'PSTR\("Failsafe: %s=%s %s"\), name, value, reason\);\s*haif_log_safe\(msg\);'),
+                           ("ino", r'if \(count < 0\) \{\s*haif_log_safe\(msg\);')):
+        need(f[where], pattern, "log lines that echo outside text go through haif_log_safe(): " + pattern[:40])
+    # long form values come in pieces: cacheSettings() joins them (tested with the real webserver below)
+    try:
+        cache = function(wf, "int cacheSettings(struct webserver_t *client, struct arguments_t * args) {")
+        need(cache, r"const bool more = head != NULL && args->value != NULL && strcmp\(head->name\.c_str\(\), \(char \*\)args->name\) == 0;", "cacheSettings(): a piece of the same field is joined")
+    except ValueError:
+        errors.append("cacheSettings() is missing")
     need(ino, r'const uint8_t message = settingsSaveMessage\(\);.*?PSTR\("Location: /settings\?m=%u#system"\)', "the redirect after saving shows the refused list")
     need(wf, r"message == SETTINGS_MSG_FAILSAFE_LIST \? PSTR\(", "the settings page has a message for a refused list")
     need(wf, r"bool wrongPassword = false;\s*failsafeListRejected = false;", "saveSettings(): the refused-list flag is reset at the start of each save")
@@ -244,7 +274,12 @@ MUTATIONS = [
     ("ino", "char boardName[8];", "char boardName[8]; (void)heishamonSettings.mqtt_password;"),
     ("ino", '",https,mqtt_tls,modbus,proxy,ethernet"\n#endif', '#endif\n",https,mqtt_tls,modbus,proxy,ethernet"'),
     ("ino", 'reported = mqtt_client.publish(topic, value, true) ? state : -1;', 'reported = mqtt_client.publish(topic, value, false) ? state : -1;'),
-    ("wf", 'if (failsafe_list_valid(tmp->value.c_str(), command_check, err, sizeof(err))) {', 'if (true) {'),
+    ("wf", 'if (failsafe_list_valid(failsafe_commands, checkFailsafeEntry, &optionalPCB, err, sizeof(err))) {', 'if (true) {'),
+    ("wf", 'bool optionalPCB = jsonDoc[F("optionalPCB")] == "enabled";', 'bool optionalPCB = true;'),
+    ("wf", '  failsafe_restart(&failsafe, millis());', '  (void)failsafe;'),
+    ("wf", '      haif_log_safe(msg); // echoes the input\n', ''),
+    ("ino", '  haif_log_safe(msg); // the value is outside text', '  // the value is outside text'),
+    ("wf", 'strcmp(head->name.c_str(), (char *)args->name) == 0;', 'false;'),
     ("wf", '  jsonDoc[F("failsafe")] = String("disabled");\n', ''),
     ("wfh", "bool failsafe = false;", "bool failsafe = true;"),
     ("html", "name='failsafe_timeout' class='setting-input' min='2' max='1440'", "name='failsafe_timeout' class='setting-input' min='1' max='1440'"),
