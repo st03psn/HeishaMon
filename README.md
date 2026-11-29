@@ -120,6 +120,14 @@ To get a single value, add one of these arguments (one per request):
 
 Within the 'integrations' folder you can find examples how to connect your automation platform to the HeishaMon.
 
+### Home Assistant: self report, command bundle with answer, failsafe
+
+For an automation that controls the heat pump (Home Assistant or any other) HeishaMon has three MQTT functions; details and exact payloads in [MQTT-Topics.md](MQTT-Topics.md#home-assistant-interface-self-report-command-bundle-failsafe):
+
+* `<base>/info` (retained): firmware version, board (`esp8266` / `esp32`), heat pump model code and the `capabilities` of this build, never a setting or a secret.
+* `<base>/commands/bundle`: several commands in one JSON message with an id, `{"id":"ha-42","commands":{"SetQuietMode":"1","SetQuietModePriority":"1"}}`, each run exactly like `<base>/commands/<name>`; HeishaMon answers on `<base>/commands/result` with the id and which commands were accepted and which were rejected and why (`unknown_command`, `invalid_value`, `installer_locked`, `optional_pcb_off`, `not_sent`). Most commands take any payload (as on `commands/<name>`), so `accepted` means "built and queued for the heat pump", not "checked". No answer means the message did not arrive.
+* **Failsafe** (Settings → *System* → *Failsafe (Home Assistant heartbeat)*, default off): Home Assistant publishes any payload to `<base>/failsafe/heartbeat` regularly. When no heartbeat came for the *Timeout* (2 to 1440 minutes, default 15; the time without MQTT or network counts), HeishaMon applies the *Commands* list (for example `SetZ1HeatRequestTemperature=0;SetQuietMode=0`, `Name=Value` separated by `;`, at most 10) **once**, so a last setting from Home Assistant does not stay in the heat pump forever. The list is checked against the command tables when the settings are saved (an unknown command or a refused value is not saved). The next heartbeat arms it again; nothing is restored. It never fires before the first heartbeat after a start, so a HeishaMon without Home Assistant is not affected. The state is on `<base>/failsafe/state` (`0` off, `1` armed, `2` triggered, `3` on but no heartbeat yet). Publish heartbeats and bundles not retained.
+
 # Rules functionality
 The rules functionality allows you to control the heatpump from within the HeishaMon itself. Which makes it much more reliable then having to deal with external domotica over WiFi. When posting a new ruleset, it is immidiatly validated and when valid used. When a new ruleset is invalid it will be ignored and the old ruleset will be loaded again. You can check the console for feedback on this. If somehow a new valid ruleset crashes the HeishaMon, it will be automatically disabled the next reboot, allowing you to make changes. This prevents the HeishaMon getting into a boot loop.
 

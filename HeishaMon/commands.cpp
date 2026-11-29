@@ -1,6 +1,7 @@
 #include "commands.h"
 #include <LittleFS.h>
 #include "src/common/flowlimit.h"
+#include "src/common/haif.h"
 
 //removed checksum from default query, is calculated in send_command
 byte initialQuery[] = {0x31, 0x05, 0x10, 0x01, 0x00, 0x00, 0x00};
@@ -379,35 +380,69 @@ unsigned int set_solar_temp(char *msg, char *log_msg) {
 
 
 void send_heatpump_command(char* topic, char *msg, bool (*send_command)(byte*, int), void (*log_message)(char*), bool optionalPCB) {
+  command_run(topic, msg, send_command, log_message, optionalPCB);
+}
+
+// One command by name, the path of <base>/commands/<name> (also used by the command bundle and the failsafe).
+// Returns what happened as HAIF_CMD_* (src/common/haif.h), only as far as the command itself can tell: a
+// CMD_NUMBER / CMD_CHOICE command takes any payload, SetCurves also an unreadable one (it then changes nothing).
+uint8_t command_run(const char *name, char *msg, bool (*send_command)(byte*, int), void (*log_message)(char*), bool optionalPCB) {
   unsigned char cmd[256] = { 0 };
   char log_msg[256] = { 0 };
-  unsigned int len = 0;
 
   for (unsigned int i = 0; i < sizeof(commands) / sizeof(commands[0]); i++) {
     cmdStruct tmp;
     memcpy_P(&tmp, &commands[i], sizeof(tmp));
-    if (strcmp(topic, tmp.name) == 0) {
-      len = heatpump_command(&tmp, msg, cmd, log_msg);
+    if (strcmp(name, tmp.name) == 0) {
+      unsigned int len = heatpump_command(&tmp, msg, cmd, log_msg);
       log_message(log_msg);
-      if (len > 0) send_command(cmd, len);
-    }
-  }
-
-  if (optionalPCB) {
-    //run for optional pcb commands
-    for (unsigned int i = 0; i < sizeof(optionalCommands) / sizeof(optionalCommands[0]); i++) {
-      optCmdStruct tmp;
-      memcpy_P(&tmp, &optionalCommands[i], sizeof(tmp));
-      if (strcmp(topic, tmp.name) == 0) {
-        len = tmp.func(msg, log_msg);
-        log_message(log_msg);
-#ifdef ESP32        
-       xQueueOverwrite(pcbQueue, optionalPCBQuery);
-#endif          
+      if (len == 0) {
+        return ((tmp.flags & CMD_INSTALLER) && !installerCommandsAllowed) ? HAIF_CMD_INSTALLER_LOCKED : HAIF_CMD_INVALID_VALUE;
       }
+      return send_command(cmd, len) ? HAIF_CMD_ACCEPTED : HAIF_CMD_NOT_SENT;
     }
   }
 
+  for (unsigned int i = 0; i < sizeof(optionalCommands) / sizeof(optionalCommands[0]); i++) {
+    optCmdStruct tmp;
+    memcpy_P(&tmp, &optionalCommands[i], sizeof(tmp));
+    if (strcmp(name, tmp.name) == 0) {
+      if (!optionalPCB) return HAIF_CMD_OPTIONAL_PCB_OFF;
+      //run for optional pcb commands
+      unsigned int len = tmp.func(msg, log_msg);
+      log_message(log_msg);
+#ifdef ESP32        
+      xQueueOverwrite(pcbQueue, optionalPCBQuery);
+#endif          
+      return len > 0 ? HAIF_CMD_ACCEPTED : HAIF_CMD_INVALID_VALUE;
+    }
+  }
+  return HAIF_CMD_UNKNOWN;
+}
+
+// Would command_run() accept this payload? For the failsafe command list on the settings page: a main command is
+// built (not sent) as command_run() would, an installer command as if the installer commands were allowed (the
+// same form may switch them on). An optional PCB command is only checked by name: its function sets the state.
+uint8_t command_check(const char *name, const char *value) {
+  for (unsigned int i = 0; i < sizeof(commands) / sizeof(commands[0]); i++) {
+    cmdStruct tmp;
+    memcpy_P(&tmp, &commands[i], sizeof(tmp));
+    if (strcmp(name, tmp.name) == 0) {
+      unsigned char cmd[256];
+      char log_msg[256];
+      char payload[64];
+      if (strlen(value) >= sizeof(payload)) return HAIF_CMD_INVALID_VALUE;
+      strcpy(payload, value);
+      tmp.flags &= ~CMD_INSTALLER;
+      return heatpump_command(&tmp, payload, cmd, log_msg) > 0 ? HAIF_CMD_ACCEPTED : HAIF_CMD_INVALID_VALUE;
+    }
+  }
+  for (unsigned int i = 0; i < sizeof(optionalCommands) / sizeof(optionalCommands[0]); i++) {
+    optCmdStruct tmp;
+    memcpy_P(&tmp, &optionalCommands[i], sizeof(tmp));
+    if (strcmp(name, tmp.name) == 0) return HAIF_CMD_ACCEPTED;
+  }
+  return HAIF_CMD_UNKNOWN;
 }
 
 

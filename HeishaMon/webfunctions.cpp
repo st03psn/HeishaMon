@@ -249,6 +249,7 @@ static void sendTextP(struct webserver_t *client, PGM_P text) {
 
 // the messages of the two sections share ?m=<n>: those of POST /https start at HTTPS_MSG_PAGE_OFFSET
 static_assert(WEBAUTH_RESULT_SAVE_FAILED < HTTPS_MSG_PAGE_OFFSET, "web login messages must stay below the HTTPS ones");
+static_assert(WEBAUTH_RESULT_SAVE_FAILED < SETTINGS_MSG_FAILSAFE_LIST && SETTINGS_MSG_FAILSAFE_LIST < HTTPS_MSG_PAGE_OFFSET, "the failsafe message must not be a web login or HTTPS one");
 static_assert(HTTPS_MSG_PAGE_OFFSET + HTTPS_MSG_UPLOAD_ERROR - HTTPSCERT_ERR_IO <= 255, "HTTPS messages must fit into ?m=<n> (one byte)");
 
 #ifdef ESP32
@@ -328,7 +329,8 @@ static void sendSecuritySection(struct webserver_t *client, uint8_t part, uint8_
     case 0: {
         webserver_send_content_P(client, webBodySecurityOpen, strlen_P(webBodySecurityOpen));
         bool good = false;
-        PGM_P msg = message < HTTPS_MSG_PAGE_OFFSET ? webauthMessage(message, &good) : httpsMessage(message - HTTPS_MSG_PAGE_OFFSET, &good);
+        PGM_P msg = message == SETTINGS_MSG_FAILSAFE_LIST ? PSTR("Failsafe: the command list was not saved, the previous one is kept. Each entry is Name=Value with a known command and a value it accepts, separated by ';', at most 10. The log says which entry was refused.")
+                    : message < HTTPS_MSG_PAGE_OFFSET ? webauthMessage(message, &good) : httpsMessage(message - HTTPS_MSG_PAGE_OFFSET, &good);
         if (msg != NULL) {
           sendMessageP(client, msg, good);
         }
@@ -665,6 +667,13 @@ void loadSettings(settingsStruct *heishamonSettings) {
             heishamonSettings->flowlimitCoolMin = (uint8_t)coolMin;
             flowlimit_configure(&flowlimit, flowSurface, heatMax, coolMin);
           }
+          {
+            // failsafe: a missing key (older config) is off, 15 minutes, no commands
+            heishamonSettings->failsafe = ( jsonDoc[F("failsafe")] == "enabled" ) ? true : false;
+            JsonVariant timeoutValue = jsonDoc[F("failsafe_timeout")];
+            heishamonSettings->failsafeTimeout = failsafe_timeout(timeoutValue.isNull() ? 0 : timeoutValue.as<long>());
+            strlcpy(heishamonSettings->failsafeCommands, jsonDoc[F("failsafe_commands")] | "", sizeof(heishamonSettings->failsafeCommands));
+          }
 #ifdef ESP32          
           heishamonSettings->proxy = ( jsonDoc[F("proxy")] == "enabled" ) ? true : false;
           heishamonSettings->proxyBlockWrites = ( jsonDoc[F("proxyBlockWrites")] == "enabled" ) ? true : false;
@@ -976,6 +985,9 @@ void settingsToJson(JsonDocument &jsonDoc, settingsStruct *heishamonSettings) {
   jsonDoc[F("flowlimit_surface")] = heishamonSettings->flowlimitSurface;
   jsonDoc[F("flowlimit_heat_max")] = heishamonSettings->flowlimitHeatMax;
   jsonDoc[F("flowlimit_cool_min")] = heishamonSettings->flowlimitCoolMin;
+  jsonDoc[F("failsafe")] = heishamonSettings->failsafe ? "enabled" : "disabled";
+  jsonDoc[F("failsafe_timeout")] = heishamonSettings->failsafeTimeout;
+  jsonDoc[F("failsafe_commands")] = heishamonSettings->failsafeCommands;
   jsonDoc[F("waitTime")] = heishamonSettings->waitTime;
   jsonDoc[F("waitDallasTime")] = heishamonSettings->waitDallasTime;
   jsonDoc[F("dallasResolution")] = heishamonSettings->dallasResolution;
@@ -1097,6 +1109,15 @@ bool passwordWasChanged(const char *returned) {
     return false;
 }
 
+// the failsafe command list of the last save was refused: the redirect to /settings shows the message
+static bool failsafeListRejected = false;
+
+uint8_t settingsSaveMessage(void) {
+  const uint8_t message = failsafeListRejected ? SETTINGS_MSG_FAILSAFE_LIST : 0;
+  failsafeListRejected = false;
+  return message;
+}
+
 int saveSettings(struct webserver_t *client, settingsStruct *heishamonSettings) {
   const char *wifi_ssid = NULL;
   const char *wifi_password = NULL;
@@ -1120,6 +1141,7 @@ int saveSettings(struct webserver_t *client, settingsStruct *heishamonSettings) 
   jsonDoc[F("logSerial1")] = String("disabled");
   jsonDoc[F("optionalPCB")] = String("disabled");
   jsonDoc[F("opentherm")] = String("disabled");
+  jsonDoc[F("failsafe")] = String("disabled");
   for (int g = 1; g < NUMBER_OF_TOPIC_GROUPS; g++) {
     char key[sizeof(topicGroupKeys[0])];
     strcpy_P(key, topicGroupKeys[g]);
@@ -1204,6 +1226,22 @@ int saveSettings(struct webserver_t *client, settingsStruct *heishamonSettings) 
       jsonDoc[F("ntp_servers")] = tmp->value;
     } else if (strcmp(tmp->name.c_str(), "timezone") == 0) {
       jsonDoc[F("timezone")] = tmp->value;
+    } else if (strcmp(tmp->name.c_str(), "failsafe") == 0) {
+      jsonDoc[F("failsafe")] = tmp->value;
+    } else if (strcmp(tmp->name.c_str(), "failsafe_timeout") == 0) {
+      jsonDoc[F("failsafe_timeout")] = failsafe_timeout(atol(tmp->value.c_str()));
+    } else if (strcmp(tmp->name.c_str(), "failsafe_commands") == 0) {
+      // checked against the command tables (names and values, as a command would be built): a list that would
+      // not work is not saved, the previous one is kept and the settings page says so
+      char err[128];
+      if (failsafe_list_valid(tmp->value.c_str(), command_check, err, sizeof(err))) {
+        jsonDoc[F("failsafe_commands")] = tmp->value;
+      } else {
+        failsafeListRejected = true;
+        char msg[192];
+        snprintf_P(msg, sizeof(msg), PSTR("Failsafe command list not saved, the previous one is kept: %s"), err);
+        log_message(msg);
+      }
     } else if (strcmp(tmp->name.c_str(), "flowlimit_surface") == 0) {
       jsonDoc[F("flowlimit_surface")] = atoi(tmp->value.c_str());
     } else if (strcmp(tmp->name.c_str(), "flowlimit_heat_max") == 0) {

@@ -189,10 +189,12 @@ struct String {
   long toInt() const { return atol(s.c_str()); }
 };
 #include "flowlimit.h"
+#include "haif.h"
 std::vector<byte> sent;
 int send_count;
+bool send_ok = true;
 bool send_command(byte* data, int length) {
-  ++send_count; sent.assign(data, data + length); return true;
+  ++send_count; sent.assign(data, data + length); return send_ok;
 }
 void log_message(char*) {}
 """
@@ -360,6 +362,53 @@ GATE = r"""
   }
 """
 
+# command_run(): the result of one command as the command bundle and the failsafe report it; command_check(): the
+# dry run of the failsafe command list on the settings page (nothing sent, the installer lock bypassed)
+RESULTS = r"""
+  {
+    char v1[] = "1", vabc[] = "abc", v54[] = "54", v55[] = "55", v2[] = "2";
+    send_count = 0;
+    assert(command_run("SetNoSuchThing", v1, send_command, log_message, true) == HAIF_CMD_UNKNOWN && send_count == 0);
+    assert(command_run("SetQuietMode", v1, send_command, log_message, false) == HAIF_CMD_ACCEPTED && send_count == 1);
+    // CMD_NUMBER takes any payload: there is nothing the command could report
+    assert(command_run("SetQuietMode", vabc, send_command, log_message, false) == HAIF_CMD_ACCEPTED && send_count == 2);
+    assert(command_run("SetSterilizationTemp", v54, send_command, log_message, false) == HAIF_CMD_INVALID_VALUE && send_count == 2);
+    assert(command_run("SetSterilizationTemp", v55, send_command, log_message, false) == HAIF_CMD_ACCEPTED && send_count == 3);
+    assert(command_run("SetQuietModeSchedule", v2, send_command, log_message, false) == HAIF_CMD_INVALID_VALUE && send_count == 3);
+    // SetOperationMode sends an unknown mode as 0 (no change): accepted, as the command itself does not refuse it
+    assert(command_run("SetOperationMode", v54, send_command, log_message, false) == HAIF_CMD_ACCEPTED && send_count == 4);
+    send_count = 3;
+    setInstallerCommandsAllowed(false);
+    assert(command_run("SetAntiFreezeMode", v1, send_command, log_message, false) == HAIF_CMD_INSTALLER_LOCKED && send_count == 3);
+    setInstallerCommandsAllowed(true);
+    assert(command_run("SetAntiFreezeMode", v2, send_command, log_message, false) == HAIF_CMD_INVALID_VALUE && send_count == 3);
+    assert(command_run("SetAntiFreezeMode", v1, send_command, log_message, false) == HAIF_CMD_ACCEPTED && send_count == 4);
+    setInstallerCommandsAllowed(false);
+    // optional PCB commands (the set_* functions are stubs returning 0 here: refused)
+    assert(command_run("SetSmartGridMode", v1, send_command, log_message, false) == HAIF_CMD_OPTIONAL_PCB_OFF);
+    assert(command_run("SetSmartGridMode", v1, send_command, log_message, true) == HAIF_CMD_INVALID_VALUE && send_count == 4);
+    // built, but send_command() refused it (listen only, buffer full)
+    send_ok = false;
+    assert(command_run("SetQuietMode", v1, send_command, log_message, false) == HAIF_CMD_NOT_SENT && send_count == 5);
+    send_ok = true;
+    // send_heatpump_command() is the same path
+    char topic[] = "SetQuietMode";
+    send_heatpump_command(topic, v1, send_command, log_message, false);
+    assert(send_count == 6);
+    // the dry run sends nothing and leaves the installer lock as it is
+    assert(command_check("SetNoSuchThing", "1") == HAIF_CMD_UNKNOWN);
+    assert(command_check("SetSterilizationTemp", "54") == HAIF_CMD_INVALID_VALUE);
+    assert(command_check("SetSterilizationTemp", "55") == HAIF_CMD_ACCEPTED);
+    assert(command_check("SetZ1HeatRequestTemperature", "0") == HAIF_CMD_ACCEPTED);
+    assert(command_check("SetAntiFreezeMode", "1") == HAIF_CMD_ACCEPTED);
+    assert(command_check("SetAntiFreezeMode", "2") == HAIF_CMD_INVALID_VALUE);
+    assert(command_check("SetSmartGridMode", "1") == HAIF_CMD_ACCEPTED);
+    assert(command_check("SetQuietMode", "0123456789012345678901234567890123456789012345678901234567890123456789") == HAIF_CMD_INVALID_VALUE);
+    assert(send_count == 6);
+    assert(command_run("SetAntiFreezeMode", v1, send_command, log_message, false) == HAIF_CMD_INSTALLER_LOCKED);
+  }
+"""
+
 
 def main():
     header = (ROOT / "HeishaMon/commands.h").read_text()
@@ -409,7 +458,7 @@ def main():
             checks.append(CASE.format(topic=topic, payload=payload, address=address, value=-1))
 
     program = SHIM + header + template + encoder + "\n".join(stubs) + dispatcher
-    program += MAIN + "".join(checks) + GATE + "\n}\n"
+    program += MAIN + "".join(checks) + GATE + RESULTS + "\n}\n"
     with tempfile.TemporaryDirectory() as directory:
         cpp = Path(directory) / "test.cpp"
         binary = Path(directory) / "test"

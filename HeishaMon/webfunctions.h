@@ -20,6 +20,7 @@
 #include "gpio.h"
 #include "decode.h"
 #include "src/common/flowlimit.h"
+#include "src/common/haif.h"
 
 #define HEATPUMP_VALUE_LEN    16
 
@@ -76,6 +77,11 @@ struct settingsStruct {
   uint8_t flowlimitSurface = FLOWLIMIT_OFF;
   uint8_t flowlimitHeatMax = FLOWLIMIT_FLOOR_MAX; //maximum heating flow temperature in degrees C
   uint8_t flowlimitCoolMin = FLOWLIMIT_COOL_MIN; //minimum cooling flow temperature in degrees C
+  // failsafe (src/common/haif.h): without a heartbeat on <base>/failsafe/heartbeat for failsafeTimeout minutes the
+  // command list is applied once ("SetZ1HeatRequestTemperature=0;SetQuietMode=0"); off by default
+  bool failsafe = false;
+  uint16_t failsafeTimeout = FAILSAFE_TIMEOUT_DEFAULT;
+  char failsafeCommands[FAILSAFE_LIST_LEN] = "";
   uint16_t topicGroups = TOPIC_GROUPS_DEFAULT; //bit per topic group (decode.h), a cleared bit stops publishing those topics
 #ifdef ESP32
   bool proxy = true; //cztaw proxy port enable flag
@@ -135,6 +141,9 @@ void loadWebAuth(void);
 int handleLogin(struct webserver_t *client, uint8_t message);
 int showApiKey(struct webserver_t *client, const char *key);
 int saveSettings(struct webserver_t *client, settingsStruct *heishamonSettings);
+// after saveSettings(): ?m=<n> for the redirect to /settings (0: none), once
+#define SETTINGS_MSG_FAILSAFE_LIST 90
+uint8_t settingsSaveMessage(void);
 int settingsReconnectWifi(struct webserver_t *client, settingsStruct *heishamonSettings);
 int settingsNewPassword(struct webserver_t *client, settingsStruct *heishamonSettings);
 int cacheSettings(struct webserver_t *client, struct arguments_t * args);

@@ -40,6 +40,7 @@
 #include "src/common/progmem.h"
 #include "src/common/setupap.h"
 #include "src/common/flowlimit.h"
+#include "src/common/haif.h"
 #include "src/rules/rules.h"
 
 #include "webfunctions.h"
@@ -664,6 +665,120 @@ void publishAccess(bool force) {
   lastPublish = now;
 }
 
+// What this build has, for <base>/info: the integration can offer or hide features without guessing from the
+// version. Only what is compiled in, not what is switched on.
+static const char infoCapabilities[] PROGMEM = "flowlimit,access,bundle,failsafe,optional_pcb,opentherm,rules,1wire,s0"
+#ifdef ESP32
+                                               ",https,mqtt_tls,modbus,proxy,ethernet"
+#endif
+                                               ;
+
+// The self report, retained: <base>/info = {"version":..,"board":"esp8266"|"esp32","model":..|null,"capabilities":
+// [..]}. model is the heat pump model code as <base>/main/Heat_Pump_Model shows it, null until the first valid
+// data block. Never a setting or a secret. Published on connect and when the model becomes known (or changes).
+void publishInfo(bool force) {
+  static uint32_t reported = 0;
+  static bool reportedOk = false;
+  if (!mqtt_client.connected()) return;
+  char model[32] = "";
+  if (((uint8_t)actData[0] == 0x71) && ((uint8_t)actData[1] == 0xc8) && ((uint8_t)actData[2] == 0x01)) { // a valid data block was received
+    for (int i = 0; i < 10; i++) snprintf_P(&model[i * 3], 4, PSTR("%02X "), (uint8_t)actData[129 + i]);
+    model[29] = '\0';
+  }
+  uint32_t signature = 2166136261UL; // FNV-1a over the model
+  for (const char *c = model; *c; c++) signature = (signature ^ (uint8_t)*c) * 16777619UL;
+  if (!force && reportedOk && reported == signature) return;
+  char capabilities[sizeof(infoCapabilities)];
+  strcpy_P(capabilities, infoCapabilities);
+#ifdef ESP8266
+  static const char board[] PROGMEM = "esp8266";
+#else
+  static const char board[] PROGMEM = "esp32";
+#endif
+  char boardName[8];
+  strcpy_P(boardName, board);
+  char info[HAIF_INFO_MAX];
+  char topic[256];
+  snprintf_P(topic, sizeof(topic), PSTR("%s/info"), heishamonSettings.mqtt_topic_base);
+  bool ok = haif_info(info, sizeof(info), heishamon_version, boardName, model, capabilities) > 0 && mqtt_client.publish(topic, info, true);
+  reported = signature;
+  reportedOk = ok; // retry on the next loop
+}
+
+// The failsafe (src/common/haif.h): 0 = off, 1 = armed, 2 = triggered, 3 = on but no heartbeat since boot.
+struct failsafe_t failsafe = { FAILSAFE_DISABLED, 0 };
+
+// Retained <base>/failsafe/state, on connect, on a change and every updateAllTime seconds.
+void publishFailsafe(bool force) {
+  static int reported = -1;
+  static unsigned long lastPublish = 0;
+  const unsigned long now = millis();
+  if (!mqtt_client.connected()) return;
+  const int state = failsafe.state;
+  if (!force && reported == state && (unsigned long)(now - lastPublish) < heishamonSettings.updateAllTime * 1000UL) return;
+  char topic[256];
+  char value[4];
+  snprintf_P(topic, sizeof(topic), PSTR("%s/failsafe/state"), heishamonSettings.mqtt_topic_base);
+  snprintf_P(value, sizeof(value), PSTR("%d"), state);
+  reported = mqtt_client.publish(topic, value, true) ? state : -1; // retry on the next loop
+  lastPublish = now;
+}
+
+// One command of the bundle or the failsafe list: the same path as <base>/commands/<name>.
+static uint8_t runCommand(const char *name, char *value, void *ctx) {
+  (void)ctx;
+  return command_run(name, value, send_command, log_message, heishamonSettings.optionalPCB);
+}
+
+static bool applyFailsafeEntry(const char *name, char *value, void *ctx) {
+  const uint8_t result = runCommand(name, value, ctx);
+  char reason[HAIF_REASON_LEN];
+  haif_reason(result, reason, sizeof(reason));
+  char msg[FAILSAFE_NAME_MAX + FAILSAFE_VALUE_MAX + HAIF_REASON_LEN + 24];
+  snprintf_P(msg, sizeof(msg), PSTR("Failsafe: %s=%s %s"), name, value, reason);
+  log_message(msg);
+  return true; // the next entry also when this one was refused
+}
+
+// Polled from loop(), also while MQTT or the network is down: that time counts. Fires once per missing heartbeat.
+void failsafeLoop() {
+  if (failsafe_update(&failsafe, heishamonSettings.failsafe, heishamonSettings.failsafeTimeout, millis())) {
+    char msg[160];
+    snprintf_P(msg, sizeof(msg), PSTR("Failsafe: no heartbeat for %u minutes, applying the failsafe command list"),
+               (unsigned int)failsafe_timeout(heishamonSettings.failsafeTimeout));
+    log_message(msg);
+    int count = failsafe_list_parse(heishamonSettings.failsafeCommands, applyFailsafeEntry, NULL, msg, sizeof(msg));
+    if (count < 0) {
+      log_message(msg); // only a list from an older config.json can be invalid: the settings page checks it
+    } else if (count == 0) {
+      log_message(_F("Failsafe: the command list is empty, nothing sent"));
+    }
+  }
+  publishFailsafe(false);
+}
+
+// <base>/commands/bundle: run each command, answer on <base>/commands/result (not retained).
+void mqttBundle(const char *payload, unsigned int length) {
+  const size_t topicSize = strlen(heishamonSettings.mqtt_topic_base) + 17;
+  char *buffer = (char *)malloc(HAIF_RESULT_MAX + 1 + topicSize); // heap: the callback has the payload on the stack
+  if (buffer == NULL) {
+    log_message(_F("Command bundle: out of memory, no result"));
+    return;
+  }
+  char *topic = buffer + HAIF_RESULT_MAX + 1;
+  size_t resultLength = haif_bundle(payload, length, runCommand, NULL, buffer, HAIF_RESULT_MAX + 1);
+  if (resultLength == 0) {
+    log_message(_F("Command bundle: out of memory, no result"));
+  } else {
+    snprintf_P(topic, topicSize, PSTR("%s/commands/result"), heishamonSettings.mqtt_topic_base);
+    if (!mqtt_client.publish(topic, buffer, false)) {
+      log_message(_F("Command bundle: the result could not be published"));
+    }
+    log_message(buffer);
+  }
+  free(buffer);
+}
+
 // A received data block: remember its values for the flow limit and correct a value outside the limit.
 // ESP32: the flow limit state is only written here and read by heatpump_command() / send_command(), all on
 // the loop() task (readSerial, MQTT callback, web server, rules, Modbus executeWrite). The serial TX task only
@@ -736,6 +851,13 @@ void mqtt_reconnect()
       publishRulesState(true);
       publishFlowLimit(true);
       publishAccess(true);
+      publishInfo(true);
+      publishFailsafe(true);
+      // a retained heartbeat would arm the failsafe again on every reconnect, also with Home Assistant gone:
+      // remove it before subscribing (a zero length retained message deletes it)
+      sprintf_P(topic, PSTR("%s/failsafe/heartbeat"), heishamonSettings.mqtt_topic_base);
+      mqtt_client.publish(topic, "", true);
+      mqtt_client.subscribe(topic);
       if (heishamonSettings.opentherm) {
         sprintf(topic, "%s/%s/#", heishamonSettings.mqtt_topic_base, mqtt_topic_opentherm_read);
         mqtt_client.subscribe(topic);
@@ -1287,6 +1409,12 @@ void mqtt_callback(char* topic, byte* payload, unsigned int length) {
       if (mqtt_client.unsubscribe(mqtt_topic)) {
         log_message(_F("Unsubscribed from S0 watthour restore topic"));
       }
+    } else if (strcmp_P(topic_command, PSTR("commands/bundle")) == 0) { // several commands, answered on commands/result
+      mqttBundle(msg, length);
+    } else if (strcmp_P(topic_command, PSTR("commands/result")) == 0) {
+      // our own answer to a bundle (commands/# is subscribed): nothing to do
+    } else if (strcmp_P(topic_command, PSTR("failsafe/heartbeat")) == 0) {
+      if (length > 0) failsafe_heartbeat(&failsafe, millis()); // empty: the removal of a retained message, no heartbeat
     } else if (strncmp(topic_command, mqtt_topic_commands, strlen(mqtt_topic_commands)) == 0)  // check for commands to heishamon
     {
       char* topic_sendcommand = topic_command + strlen(mqtt_topic_commands) + 1; //strip the first 9 "commands/" from the topic to get what we need
@@ -1895,7 +2023,12 @@ int8_t webserver_cb(struct webserver_t *client, void *dat) {
         struct header_t *header = (struct header_t *)dat;
         switch (client->route) {
           case 113: {
-              header->ptr += sprintf_P((char *)header->buffer, PSTR("Location: /settings"));
+              const uint8_t message = settingsSaveMessage(); // the failsafe command list was refused
+              if (message != 0) {
+                header->ptr += sprintf_P((char *)header->buffer, PSTR("Location: /settings?m=%u#system"), (unsigned int)message);
+              } else {
+                header->ptr += sprintf_P((char *)header->buffer, PSTR("Location: /settings"));
+              }
               return -1;
             } break;
           case 60:
@@ -2318,6 +2451,7 @@ void setup() {
 
   loggingSerial.println(F("Loading config from flash..."));
   loadSettings(&heishamonSettings);
+  failsafe_update(&failsafe, heishamonSettings.failsafe, heishamonSettings.failsafeTimeout, millis()); // 0 or 3 from the start
   loadWebAuth(); // web login: password hash and API key hash from /webauth.bin
 #ifdef ESP32
   httpsSetup(); // HTTPS switched on: mbedtls takes its large blocks from PSRAM; the server starts in loop() once the network is up
@@ -2703,6 +2837,8 @@ void loop() {
   publishRulesState(false);
   publishFlowLimit(false);
   publishAccess(false);
+  failsafeLoop(); // before anything that depends on MQTT: the time without a connection counts
+  publishInfo(false);
   publishGPIOStates(mqtt_client, heishamonSettings.gpioSettings, heishamonSettings.mqtt_topic_base, heishamonSettings.opentherm, heishamonSettings.listenonly, heishamonSettings.updateAllTime); // after the rules timers, so rule changes are published in the same loop
   #ifdef ESP32
   delay(1); // to keep watchdog happy

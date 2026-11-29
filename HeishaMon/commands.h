@@ -330,5 +330,9 @@ const optCmdStruct optionalCommands[] PROGMEM = {
 };
 
 void send_heatpump_command(char* topic, char *msg, bool (*send_command)(byte*, int), void (*log_message)(char*), bool optionalPCB);
+// the same, with the result as HAIF_CMD_* (src/common/haif.h): accepted, unknown, invalid value, ...
+uint8_t command_run(const char *name, char *msg, bool (*send_command)(byte*, int), void (*log_message)(char*), bool optionalPCB);
+// would command_run() accept it (nothing is sent or changed)? For the failsafe command list
+uint8_t command_check(const char *name, const char *value);
 bool saveOptionalPCB(byte* command, int length);
 bool loadOptionalPCB(byte* command, int length);
