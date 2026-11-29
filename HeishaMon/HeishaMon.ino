@@ -626,6 +626,44 @@ void publishFlowLimit(bool force) {
   lastPublish = now;
 }
 
+// The access state of the web interface, retained, so an integration can tell the owner when it needs the API
+// key (login on) or the HTTPS fingerprint: <base>/access/login (1 = a web password is set), https (0 = off,
+// 1 = running, 2 = switched on but not running), http_mode (the setting: 0 = On, 1 = Redirect, 2 = Off) and
+// fingerprint (SHA-256 of the loaded certificate as the settings page shows it; empty payload without one,
+// which removes the retained message). Never a secret. Polled: every change (password set or removed, HTTPS
+// started or stopped, HTTP mode, new or uploaded certificate) shows in the signature within one loop() pass;
+// published on connect, on a change and every updateAllTime seconds.
+void publishAccess(bool force) {
+  static uint32_t reported = 0;
+  static bool reportedOk = false;
+  static unsigned long lastPublish = 0;
+  const unsigned long now = millis();
+  if (!mqtt_client.connected()) return;
+  const int login = webauth_login_on() ? 1 : 0;
+  const int https = httpsAccessState();
+  const int httpMode = httpsHttpMode();
+  const char *fingerprint = httpsFingerprint();
+  uint32_t signature = 2166136261UL; // FNV-1a over the four values
+  const int values[] = { login, https, httpMode };
+  for (int i = 0; i < 3; i++) signature = (signature ^ (uint8_t)values[i]) * 16777619UL;
+  for (const char *c = fingerprint; *c; c++) signature = (signature ^ (uint8_t)*c) * 16777619UL;
+  if (!force && reportedOk && reported == signature && (unsigned long)(now - lastPublish) < heishamonSettings.updateAllTime * 1000UL) return;
+  static const char names[][12] PROGMEM = { "login", "https", "http_mode", "fingerprint" };
+  bool ok = true;
+  for (int i = 0; i < 4; i++) {
+    char topic[256];
+    char name[12];
+    char value[4];
+    strcpy_P(name, names[i]);
+    snprintf_P(topic, sizeof(topic), PSTR("%s/access/%s"), heishamonSettings.mqtt_topic_base, name);
+    if (i < 3) snprintf_P(value, sizeof(value), PSTR("%d"), values[i]);
+    ok = mqtt_client.publish(topic, i < 3 ? value : fingerprint, true) && ok;
+  }
+  reported = signature;
+  reportedOk = ok; // retry on the next loop
+  lastPublish = now;
+}
+
 // A received data block: remember its values for the flow limit and correct a value outside the limit.
 // ESP32: the flow limit state is only written here and read by heatpump_command() / send_command(), all on
 // the loop() task (readSerial, MQTT callback, web server, rules, Modbus executeWrite). The serial TX task only
@@ -697,6 +735,7 @@ void mqtt_reconnect()
       mqttReconnects++;
       publishRulesState(true);
       publishFlowLimit(true);
+      publishAccess(true);
       if (heishamonSettings.opentherm) {
         sprintf(topic, "%s/%s/#", heishamonSettings.mqtt_topic_base, mqtt_topic_opentherm_read);
         mqtt_client.subscribe(topic);
@@ -2663,6 +2702,7 @@ void loop() {
   timerqueue_update();
   publishRulesState(false);
   publishFlowLimit(false);
+  publishAccess(false);
   publishGPIOStates(mqtt_client, heishamonSettings.gpioSettings, heishamonSettings.mqtt_topic_base, heishamonSettings.opentherm, heishamonSettings.listenonly, heishamonSettings.updateAllTime); // after the rules timers, so rule changes are published in the same loop
   #ifdef ESP32
   delay(1); // to keep watchdog happy

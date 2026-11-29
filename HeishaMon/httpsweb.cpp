@@ -451,6 +451,21 @@ void httpsStatus(https_status_t *out) {
   out->pending = reloadPending;
 }
 
+uint8_t httpsAccessState(void) {
+  if (!heishamonSettings.https) {
+    return 0;
+  }
+  return httpsRunning() ? 1 : 2;
+}
+
+uint8_t httpsHttpMode(void) {
+  return webauth_http_mode(heishamonSettings.http_mode);
+}
+
+const char *httpsFingerprint(void) {
+  return state.cert ? state.info.fingerprint : "";  // the same condition as httpsSettingsJson() (the page)
+}
+
 void httpsSettingsJson(JsonDocument &doc) {
   doc[F("https")] = state.enabled ? "enabled" : "disabled";
   doc[F("http_mode")] = state.http_mode;
@@ -564,6 +579,15 @@ bool httpsClientOnHotspot(struct webserver_t *client) {
 }
 void httpsStatus(https_status_t *out) {
   memset(out, 0, sizeof(*out));
+}
+uint8_t httpsAccessState(void) {
+  return 0;
+}
+uint8_t httpsHttpMode(void) {
+  return WEBAUTH_HTTP_ON;  // no HTTPS, no setting
+}
+const char *httpsFingerprint(void) {
+  return "";
 }
 void httpsSettingsJson(JsonDocument &doc) {}
 void httpsStatsText(char *out, size_t size) {

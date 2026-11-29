@@ -48,6 +48,11 @@ void httpsLoop(void);              // loop(): starts HTTPS once the network is u
 bool httpsRunning(void);           // for webauth_env_t.https_on
 bool httpsClientOnHotspot(struct webserver_t *client); // for webauth_env_t.hotspot
 void httpsStatus(https_status_t *out);
+/* For the retained MQTT topics <base>/access/https and <base>/access/fingerprint (publishAccess() in
+   HeishaMon.ino), cheap enough for every loop() pass. ESP8266: 0, 0 and "". */
+uint8_t httpsAccessState(void);    // 0 switched off, 1 running, 2 switched on but not running (yet, or it failed)
+uint8_t httpsHttpMode(void);       // the plain HTTP setting, WEBAUTH_HTTP_* (also while HTTPS is off)
+const char *httpsFingerprint(void); // SHA-256 of the loaded certificate as the settings page shows it, "" without one
 void httpsSettingsJson(JsonDocument &doc);  // /getsettings: no key, only what the certificate says
 void httpsStatsText(char *out, size_t size); // the measurements, for the page
 
