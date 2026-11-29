@@ -43,7 +43,7 @@ gh pr create --repo heishamon/HeishaMon --base main --head st03psn:upstream-webs
 
 1. **Kleine PRs, nacheinander.** Ein PR je Thema (Abschnitt 4 und 5), jeweils erst nach der Antwort der Maintainer auf den vorigen, nicht alle auf einmal.
 2. **Kurze, genaue Texte auf Englisch**, im Stil der Dateien in `docs/upstream-texte/`: was ändert sich, Verhalten, Tests, wo getestet (ehrlich: ESP8266 nur gebaut, ESP32-S3 getestet).
-3. **Keine Fork-Dinge:** nichts aus `docs/`, keine 6 Commits „TEST ONLY“, nichts zu Fork-Releases (#26, Abschnitt „Releases of this fork“ im README), keine Verweise auf `st03psn` im Code oder in der Doku, keine persönlichen Daten.
+3. **Keine Fork-Dinge:** nichts aus `docs/`, keine 6 Test-Commits auf `main` (5 „TEST ONLY“, 1 „Fork only“), nichts zu Fork-Releases (#26, Abschnitt „Releases of this fork“ im README), keine Verweise auf `st03psn` im Code oder in der Doku, keine persönlichen Daten. Verweise auf `st03psn` gibt es heute schon an diesen Stellen und sie müssen beim Bau des Zweigs entfernt oder ersetzt werden: `HeishaMon/htmlcode.h` (zwei Detail-Links auf `github.com/st03psn/HeishaMon`), `.github/workflows/main.yml` (eine Fehlermeldung), `MQTT-Topics.md` (Beispielversion `4.4.1-st03psn.2`), `tests/f2/test_f2.cpp` und `tests/webauth/run_tests.py` (Testdaten).
 4. **Jeder PR muss für sich bauen** und seine Tests mitbringen (die Tests unter `tests/…` und der Eintrag in `.github/workflows/main.yml`). Die CI des Originals kann abweichen; vor dem Einreichen prüfen, ob die Test-Schritte dort passen.
 5. **Die Basis des Originals prüfen.** Die bisherigen Zweige hängen am Stand `e2b065e` (Original-`main` mit den Binärdateien der Version 4.4.1). Ob das Original inzwischen weiter ist, sieht man nur im Vergleichs-Link. Der Besitzer nennt in der Session den aktuellen `main`-Stand des Originals (Commit-ID von der GitHub-Seite).
 6. **Texte aktuell halten:** Die vorbereiteten Texte beschreiben den Stand der Zweige. Ändert sich ein Zweig, ändert sich der Text.
@@ -72,7 +72,7 @@ Jeder Schritt ist ein Zweig, der auf dem vorigen aufbaut („gestapelt“); beim
 | 2 | `upstream-login` (der Zweig `web-login` wird ersetzt, PR #1123 zeigt darauf) | Webanmeldung (#20, #21, Sperre aus #22, Abschnitt im Reiter System aus #25/#28) | 1 | `pr-1123-body.md` |
 | 3 | `upstream-hotspot` | Einrichtungs-WLAN nur auf Knopfdruck (#22 Teil A) | 2 (teilt `webauth`) | neu zu schreiben |
 | 4 | `upstream-flowlimit` | Vorlaufgrenze je Heizfläche (#23) | 1 | neu zu schreiben |
-| 5 | `upstream-https` | HTTPS nur ESP32-S3 (#24, #27, HTTPS-Teil von #28) | 2 | Frage in Issue #1128 zuerst klären, Text `comment-1128.md` |
+| 5 | `upstream-https` | HTTPS nur ESP32-S3 (#24, #27, HTTPS-Teil von #28) | 2 | Frage in Issue #1128 zuerst klären. Der Text `comment-1128.md` nennt den Zweig `upstream-https` und gilt erst nach dem Neubau |
 | 6 | `upstream-access-state` | Zugangsstatus per MQTT (#29) | 2, 5 | neu zu schreiben |
 | 7 | `upstream-ha-interface` | Selbstauskunft, Befehlsbündel, Grundsicherung (#30) | 6 (gleiche Dateien) | neu zu schreiben |
 
@@ -85,7 +85,7 @@ Jeder Schritt ist ein Zweig, der auf dem vorigen aufbaut („gestapelt“); beim
 5. Den Vergleichs-Link zum Original ansehen (Abschnitt 1, Weg A).
 6. Text schreiben oder aktualisieren, Besitzer einreichen lassen.
 
-Nicht ans Original: #26 (Fork-Releases), die 6 Commits „TEST ONLY“, der Ordner `docs/`.
+Nicht ans Original: #26 (Fork-Releases), die 6 Test-Commits auf `main`, der Ordner `docs/`.
 
 ## 5. Integration: Reihenfolge der PRs
 

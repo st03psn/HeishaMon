@@ -18,7 +18,7 @@ Rewritten after the webserver change. The first version bound sessions to the cl
 **Always on, also without a password**
 - Requests that change something must name the device in `Host` (IP, hostname, hostname.local or a configured name). `Origin` must match when sent. Protects against other web sites and DNS rebinding.
 
-**Brute force:** per-address backoff 1 s to 5 min after 3 failures, plus a global limit of one check per 3 s. Devices that logged in within 7 days, sessions and the API key are never blocked.
+**Brute force:** per-address backoff 1 s to 5 min after 3 failures, plus a global budget of 10 checks, refilled by one every 3 s. Addresses that logged in within the last 7 days are not held back by the global budget (they keep their own backoff); a valid session or the right API key is never blocked.
 
 **Your open question (read access with login on):** no. `/json` and `/getsettings` show the configuration. Scripts send the API key. The HA integration reads via MQTT and is not affected.
 

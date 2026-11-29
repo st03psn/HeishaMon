@@ -15,4 +15,4 @@ An implementation is ready on [`st03psn:upstream-https`](https://github.com/st03
 
 **Tests:** `tests/https` builds mbedtls 3.6.6 (the ESP32 core's version) and checks certificates, upload checks and a stepped TLS connection against Python's `ssl`.
 
-**Hardware:** runs on my ESP32-S3. The measurements above are from the earlier test build. I have not measured the final version yet.
+**Hardware:** runs on my ESP32-S3. I have not measured the timing of the final version yet.

@@ -18,7 +18,7 @@ HeishaMon-Firmware und Home-Assistant-Integration (Domain `aquarea`) so ausbauen
 | Zweig | Zweck |
 |---|---|
 | `develop` | Entwicklung. Alle PRs gehen hierher, Squash-Merge. |
-| `main` | Release-Zweig des Forks. Enthält 6 Commits „TEST ONLY“ (Formulare und Workflow für den Meldeknopf der Wärmepumpen-Berichte: `.github/ISSUE_TEMPLATE/heatpump-*.yml`, `.github/scripts/heatpump-reports.js`, `.github/workflows/heatpump-reports.yml`). Diese **nie** nach `develop` oder ans Original geben. Nachziehen: `develop` in `main` mergen. |
+| `main` | Release-Zweig des Forks. Enthält 6 Commits (5 mit „TEST ONLY“, der älteste mit „Fork only“): Formulare und Workflow für den Meldeknopf der Wärmepumpen-Berichte (`.github/ISSUE_TEMPLATE/heatpump-*.yml`, `.github/scripts/heatpump-reports.js`, `.github/workflows/heatpump-reports.yml`). Diese **nie** nach `develop` oder ans Original geben. Nachziehen: `develop` in `main` mergen. |
 | `claude/tender-cerf-w51p9b` | Der einzige Zweig, auf den die Claude-Session pushen darf. Pro Aufgabe wird er neu von `origin/develop` angelegt. |
 | `upstream-*`, `web-login` | Vorbereitete Zweige fürs Original, teilweise **veraltet**, siehe [UPSTREAM-EINREICHEN.md](UPSTREAM-EINREICHEN.md). |
 
@@ -96,7 +96,7 @@ Die Builds beider Boards (ESP8266 und ESP32-S3) laufen nur in der CI (`.github/w
 
 **Prozess:**
 
-* `develop` ist zwei PRs (#29, #30) vor `main`: `develop` nach `main` mergen und die 6 TEST-ONLY-Commits behalten.
+* `develop` ist zwei PRs (#29, #30) vor `main`: `develop` nach `main` mergen und die 6 Fork-Commits (5 „TEST ONLY“, 1 „Fork only“) behalten.
 * Release-Tag `v4.4.1-st03psn.1` setzen (der Besitzer; Weboberfläche: *Releases → Draft a new release*, Ziel `main`). Danach prüfen, dass die vier Dateien `HeishaMon.ino.esp32-v…/d1-v….bin/.md5` da sind und HA das Update erkennt.
 * Die Grundsicherung auf dem Board einschalten, sobald HA den Herzschlag sendet (Integration, Option „Failsafe-Herzschlag senden“, kommt mit Schritt I4).
 
