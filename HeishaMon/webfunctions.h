@@ -125,7 +125,7 @@ int getSettingsJson(struct webserver_t *client, settingsStruct *heishamonSetting
 #ifdef ESP32
 int handleModbus(struct webserver_t *client);
 #endif
-int handleSettings(struct webserver_t *client);
+int handleSettings(struct webserver_t *client, uint8_t message); // message: ?m=<n>, result of the forms Web login / HTTPS
 // web login (src/common/webauth.*)
 #define WEBAUTH_DEVICE_HOSTS_LEN 192
 #define WEBAUTH_FILE "/webauth.bin"
@@ -133,7 +133,6 @@ int handleSettings(struct webserver_t *client);
 void webauthDeviceHosts(char *out, size_t size, settingsStruct *heishamonSettings);
 void loadWebAuth(void);
 int handleLogin(struct webserver_t *client, uint8_t message);
-int handleSecurity(struct webserver_t *client, uint8_t message); // the access page: Web login and HTTPS
 int showApiKey(struct webserver_t *client, const char *key);
 int saveSettings(struct webserver_t *client, settingsStruct *heishamonSettings);
 int settingsReconnectWifi(struct webserver_t *client, settingsStruct *heishamonSettings);

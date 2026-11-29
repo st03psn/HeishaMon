@@ -257,24 +257,18 @@ static void sendHttpsPiece(void *ctx, const char *text, size_t len) {
 }
 #endif
 
-/* The HTTPS section of the access page (what /https showed). Only what the certificate says, never the key.
-   part 0: status and the settings form, part 1: certificate, own certificate, measurements. */
-static void sendHttpsSection(struct webserver_t *client, uint8_t part, uint8_t message) {
+/* The HTTPS section of the System tab of the settings. Only what the certificate says, never the key.
+   part 0: status and the settings form, part 1: certificate, own certificate, measurements.
+   Without HTTPS (ESP8266) only one line. */
+static void sendHttpsSection(struct webserver_t *client, uint8_t part) {
   https_status_t st;
   httpsStatus(&st);
   if (part == 0) {
-    sendTextP(client, webBodyHttpsHead);
-    if (message >= HTTPS_MSG_PAGE_OFFSET) {
-      bool good = false;
-      PGM_P msg = httpsMessage(message - HTTPS_MSG_PAGE_OFFSET, &good);
-      if (msg != NULL) {
-        sendMessageP(client, msg, good);
-      }
-    }
     if (!st.available) {
       webserver_send_content_P(client, webBodyHttpsNone, strlen_P(webBodyHttpsNone));
       return;
     }
+    sendTextP(client, webBodyHttpsHead);
     webserver_send_content_P(client, webBodyHttpsForm1, strlen_P(webBodyHttpsForm1));
     if (st.running) {
       webserver_send_content_P(client, PSTR("running"), 7);
@@ -325,31 +319,27 @@ static void sendHttpsSection(struct webserver_t *client, uint8_t part, uint8_t m
   webserver_send_content_P(client, webBodyHttpsEnd, strlen_P(webBodyHttpsEnd));
 }
 
-/* The access page /security (Settings, tab System, "Access & security"): section Web login
-   (web password, API key, host names), then section HTTPS. Each form keeps its own POST target. */
-int handleSecurity(struct webserver_t *client, uint8_t message) {
-  switch (client->content) {
+/* The block Web login / HTTPS of the System tab of the settings, sent by handleSettings() in front of
+   the settings form (HTML forms cannot be nested): part 0 opens it with the result of the last form
+   (?m=<n>) at the top and the password forms, part 1 API key and host names, parts 2 and 3 HTTPS.
+   Each form keeps its own POST target (/security, /https). */
+static void sendSecuritySection(struct webserver_t *client, uint8_t part, uint8_t message) {
+  switch (part) {
     case 0: {
-        webserver_send(client, 200, (char *)"text/html", 0);
-        webserver_send_content_P(client, webHeader, strlen_P(webHeader));
-        webserver_send_content_P(client, webCSS, strlen_P(webCSS));
-        sendBodyStart(client);
         webserver_send_content_P(client, webBodySecurityOpen, strlen_P(webBodySecurityOpen));
-        webserver_send_content_P(client, webBodySecurityBack, strlen_P(webBodySecurityBack));
         bool good = false;
-        PGM_P msg = message < HTTPS_MSG_PAGE_OFFSET ? webauthMessage(message, &good) : NULL;
+        PGM_P msg = message < HTTPS_MSG_PAGE_OFFSET ? webauthMessage(message, &good) : httpsMessage(message - HTTPS_MSG_PAGE_OFFSET, &good);
         if (msg != NULL) {
           sendMessageP(client, msg, good);
         }
-      } break;
-    case 1: {
+        webserver_send_content_P(client, webBodySecurityHead, strlen_P(webBodySecurityHead));
         if (webauth_login_on()) {
           webserver_send_content_P(client, webBodySecurityChange, strlen_P(webBodySecurityChange));
         } else {
           webserver_send_content_P(client, webBodySecurityFirst, strlen_P(webBodySecurityFirst));
         }
       } break;
-    case 2: {
+    case 1: {
         webserver_send_content_P(client, webBodySecurityApiKey1, strlen_P(webBodySecurityApiKey1));
         if (webauth_store.apikey_set) {
           webserver_send_content_P(client, PSTR("set (not shown)"), 15);
@@ -364,17 +354,14 @@ int handleSecurity(struct webserver_t *client, uint8_t message) {
         sendEscaped(client, webauth_store.hosts);
         webserver_send_content_P(client, webBodySecurityEnd, strlen_P(webBodySecurityEnd));
       } break;
-    case 3: {
-        sendHttpsSection(client, 0, message);
+    case 2: {
+        sendHttpsSection(client, 0);
       } break;
-    case 4: {
-        sendHttpsSection(client, 1, message);
+    case 3: {
+        sendHttpsSection(client, 1);
         webserver_send_content_P(client, webBodySecurityClose, strlen_P(webBodySecurityClose));
-        webserver_send_content_P(client, menuJS, strlen_P(menuJS));
-        webserver_send_content_P(client, webFooter, strlen_P(webFooter));
       } break;
   }
-  return 0;
 }
 
 int showApiKey(struct webserver_t *client, const char *key) {
@@ -1461,16 +1448,23 @@ int getSettings(struct webserver_t *client, settingsStruct *heishamonSettings) {
   return 0;
 }
 
-int handleSettings(struct webserver_t *client) {
+/* The settings page. The System tab shows the block Web login / HTTPS (its own forms) in front of
+   the settings form; message is ?m=<n>, the result of the last of those forms. */
+int handleSettings(struct webserver_t *client, uint8_t message) {
   if (client->content == 0) {
     webserver_send(client, 200, (char *)"text/html", 0);
     webserver_send_content_P(client, webHeader, strlen_P(webHeader));
     webserver_send_content_P(client, webCSS, strlen_P(webCSS));
     sendBodyStart(client);
   } else if (client->content == 1) {
+    webserver_send_content_P(client, settingsForm1Head, strlen_P(settingsForm1Head));
+    sendSecuritySection(client, 0, message);
+  } else if (client->content >= 2 && client->content <= 4) {
+    sendSecuritySection(client, client->content - 1, message);
+  } else if (client->content == 5) {
     webserver_send_content_P(client, settingsForm1, strlen_P(settingsForm1));
     webserver_send_content_P(client, tzDataOptions, strlen_P(tzDataOptions));
-  } else if (client->content == 2) {
+  } else if (client->content == 6) {
     webserver_send_content_P(client, settingsForm2, strlen_P(settingsForm2));
     webserver_send_content_P(client, menuJS, strlen_P(menuJS));
     webserver_send_content_P(client, settingsJS, strlen_P(settingsJS));
@@ -1478,7 +1472,7 @@ int handleSettings(struct webserver_t *client) {
     webserver_send_content_P(client, caUploadJS, strlen_P(caUploadJS));
 #endif
     webserver_send_content_P(client, populategetsettingsJS, strlen_P(populategetsettingsJS));
-  } else if (client->content == 3) {
+  } else if (client->content == 7) {
     webserver_send_content_P(client, populatescanwifiJS, strlen_P(populatescanwifiJS));
     webserver_send_content_P(client, changewifissidJS, strlen_P(changewifissidJS));
     webserver_send_content_P(client, webFooter, strlen_P(webFooter));

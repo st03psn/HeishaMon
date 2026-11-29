@@ -150,96 +150,253 @@ if ino.count("ArduinoOTA.handle()") != 1:
     sys.exit("FAIL: ArduinoOTA.handle() outside the guarded place")
 need(ino, r"webauth_tick\(\);", "loop() must call webauth_tick()")
 need(wf, r"webauth_device_hosts\(out, size, list, n, heishamonSettings->wifi_hostname\)", "device hosts not built by webauth_device_hosts()")
-sec = wf.split("int handleSecurity(", 1)[1].split("\nint ", 1)[0]
-need(sec, r"sendEscaped\(client, hosts\);.*sendEscaped\(client, webauth_store\.hosts\);", "/security must escape the host names")
+sec = wf.split("static void sendSecuritySection(", 1)[1].split("\n}\n", 1)[0]
+need(sec, r"sendEscaped\(client, hosts\);.*sendEscaped\(client, webauth_store\.hosts\);", "the host names must be escaped")
 if re.search(r"webserver_send_content\(client, (hosts|webauth_store\.hosts)", sec):
-    sys.exit("FAIL: /security prints host names without escaping")
-# the access page (/security: Web login and HTTPS) belongs to the System tab of the settings:
-# no menu entry and no settings tab of its own
+    sys.exit("FAIL: the System tab prints host names without escaping")
+# Web login and HTTPS are part of the System tab of /settings: no menu entry, no tab, no page of their own
 html = (ROOT / "HeishaMon" / "htmlcode.h").read_text(encoding="utf-8")
 side = html.split("id='sideNav'", 1)[1].split("</nav>", 1)[0]
 if "/security" in side or "/https" in side or 'href="/settings"' not in side:
     sys.exit("FAIL: the menu must have Settings and no entry of its own for /security or /https")
-form1_all = html.split("static const char settingsForm1[]", 1)[1].split('static const char ', 1)[0]
-form1 = form1_all.split("<form", 1)[0]
-nav = form1.split("id='settings_tabs'", 1)[1].split("</nav>", 1)[0]
+
+
+def cstr(text, name, defs):
+    """The text of the C string constant <name> as the compiler sees it with the macros <defs> defined."""
+    body = text.split(f"static const char {name}[]", 1)[1]
+    out, stack, pos = [], [], 0
+    lines = body.split("\n")
+    # walk the lines: preprocessor lines switch, R"====( ... )====" pieces are collected while active
+    in_raw, active, done = False, True, False
+    for line in lines:
+        st = line.strip()
+        if not in_raw and st.startswith("#"):
+            word = st.split()
+            if word[0] in ("#ifdef", "#if"):
+                stack.append(active)
+                active = active and (word[1] in defs if word[0] == "#ifdef" else True)
+            elif word[0] == "#ifndef":
+                stack.append(active)
+                active = active and word[1] not in defs
+            elif word[0] == "#else":
+                active = stack[-1] and not active
+            elif word[0] == "#endif":
+                active = stack.pop()
+            continue
+        rest = line
+        while rest:
+            if not in_raw:
+                i = rest.find('R"====(')
+                if i < 0:
+                    if rest.rstrip().endswith(";") and not stack:
+                        done = True
+                    break
+                rest = rest[i + 7:]
+                in_raw = True
+            j = rest.find(')===="')
+            if j < 0:
+                if active:
+                    out.append(rest + "\n")
+                break
+            if active:
+                out.append(rest[:j])
+            rest = rest[j + 6:]
+            in_raw = False
+            if rest.strip().startswith(";") and not stack:
+                done = True
+                break
+        else:
+            if in_raw and active:
+                out.append("\n")
+        if done:
+            break
+    return "".join(out)
+
+
+def piece(name):
+    return cstr(html, name, {"ESP32"})
+
+
+head = piece("settingsForm1Head")
+nav = head.split("id='settings_tabs'", 1)[1].split("</nav>", 1)[0]
 tabs = re.findall(r"<button type='button' data-tab='(\w+)' onclick=\"openSettingsTab\('\1'\)\">", nav)
 if tabs != ["basic", "heatpump", "io", "advanced", "system"] or nav.count("<button") != len(tabs):
     sys.exit(f"FAIL: the settings tabs must be Basic, Heat pump, Sensors & GPIO, Advanced, System and nothing else: {tabs}")
 if "/security" in nav or "/https" in nav or "#ifdef" in nav:
     sys.exit("FAIL: Web login and HTTPS must not be tabs of the settings")
-panel = form1_all.split("<form", 1)[1]
-need(panel, r"^[^>]*action='/savesettings'[^>]*>\s*<div class='panel' data-tab='system' id='access_panel'[^>]*>\s*<div class='panel-header'><h3>Access &amp; security</h3>.*?id='access_status'.*?<a href='/security' class='btn btn-primary'>",
-     "the System tab must start with the section Access & security, a status line and a link to /security")
-js = html.split("static const char populategetsettingsJS[]", 1)[1].split("static const char ", 1)[0]
-need(js, r"getElementById\('access_status'\).*?j\.web_password_set.*?j\.web_apikey_set.*?#ifdef ESP32.*?j\.https===.*?j\.https_running.*?j\.http_mode.*?j\.https_running\?hm:'on \(setting: '\+hm.*?#else.*?HTTPS: not available on this board.*?#endif.*?as\.textContent=st;",
-     "the status line must show password, API key and (ESP32) HTTPS and the HTTP mode, as text")
-def piece(name):
-    return html.split(f"static const char {name}[]", 1)[1].split(')====";', 1)[0]
-
-
-sec_open = html.split("static const char webBodySecurityOpen[]", 1)[1].split(')===="', 1)[0]
-buttons = re.findall(r"<button[^>]*>[^<]*</button>", sec_open)
-targets = re.findall(r"location\.href='/settings#(\w+)'", sec_open)
-if targets != tabs or len(buttons) != len(tabs):
-    sys.exit(f"FAIL: /security must show exactly the tabs of the settings: {targets}")
-need(sec_open, r"<button type='button' class='active' onclick=\"location\.href='/settings#system'\">System</button>\s*</nav>", "/security must show the System tab active")
-if sec_open.count("class='active'") != 1:
-    sys.exit("FAIL: /security must show only System active")
-back = html.split("static const char webBodySecurityBack[]", 1)[1].split(')===="', 1)[0]
-need(back, r"<a href='/settings#system'>&larr; Back to System</a>.*?Web login <a href='[^']*'[^>]*>Details</a></h2>", "/security needs a link back to System and the section Web login")
-need(piece("webBodyHttpsHead"), r"<h2 id='https'[^>]*>[^<]*HTTPS <a href='[^']*'[^>]*>Details</a></h2>", "/security needs the section HTTPS (anchor #https)")
-for gone in ("webBodyHttpsOpen", "location.href='/https'", ">Web login</button>", ">HTTPS</button>", "tab <i>Web login", "/https?m="):
+# no separate access page any more
+for gone in ("access_panel", "access_status", "Open Access", "webBodySecurityBack", "Back to System", "Access &amp; security",
+             "webBodyHttpsOpen", "location.href='/https'", ">Web login</button>", ">HTTPS</button>", "tab <i>Web login", "/https?m=",
+             "href='/security'"):
     if gone in html:
-        sys.exit(f"FAIL: left over from the old tabs: {gone}")
-need(html, r"webBodyRootLoginOff\[\].*?<a href='/security'>[^<]*</a> \(Settings &rarr; System &rarr; Access &amp; security\)", "the start page must say where the access page is")
-need(html, r"webBodyLoginNoPassword\[\].*?<a href='/security'>[^<]*</a> \(Settings &rarr; System &rarr; Access &amp; security\)", "the login page must say where the access page is")
-need(sec, r"case 2: \{.*?webBodySecurityEnd.*?\} break;\s*case 3: \{\s*sendHttpsSection\(client, 0, message\);\s*\} break;\s*case 4: \{\s*sendHttpsSection\(client, 1, message\);\s*webserver_send_content_P\(client, webBodySecurityClose,.*?menuJS.*?webFooter",
-     "/security must show the section Web login, then the section HTTPS, then close the page once")
-need(sec, r"message < HTTPS_MSG_PAGE_OFFSET \? webauthMessage\(message, &good\) : NULL", "web login messages below the HTTPS ones")
+        sys.exit(f"FAIL: left over from the separate access page: {gone}")
+if "handleSecurity" in wf or "handleSecurity" in ino or "handleSecurity" in (SKETCH / "webfunctions.h").read_text():
+    sys.exit("FAIL: /security must not be a page of its own any more")
+need(ino, r"case WEBAUTH_ROUTE_SECURITY_PAGE: \{\s*if \(client->content == 0\) \{\s*webserver_send\(client, 302,", "GET /security must answer 302")
+need(ino, r"case WEBAUTH_ROUTE_SECURITY_PAGE:\s*case WEBAUTH_ROUTE_HTTPS_PAGE: \{\s*header->ptr \+= sprintf_P\(\(char \*\)header->buffer, PSTR\(\"Location: /settings#system\\r\\nCache-Control: no-store\\r\\n\"\)\);\s*return -1;",
+     "GET /security and GET /https must lead to /settings#system")
+need(ino, r"PSTR\(\"Location: /settings\?m=%u#system\\r\\nCache-Control: no-store\\r\\n\"\),\s*\(unsigned int\)\(HTTPS_MSG_PAGE_OFFSET \+ httpsFormResult\(client\)\)\)",
+     "POST /https must lead back to /settings?m=<n>#system")
+wa = (COMMON / "webauth.cpp").read_text()
+need(wa, r"PSTR\(\"Location: /settings\?m=%u#system\\r\\n\"\), \(unsigned int\)result\)", "POST /security must lead back to /settings?m=<n>#system")
+# ?m=<n> of /settings: one byte, like GET /login, handed to handleSettings()
+need(ino, r"case 120: \{\s*//[^\n]*\n\s*if \(args->value != NULL && strcmp_P\(\(const char \*\)args->name, PSTR\(\"m\"\)\) == 0 && args->len > 0 && args->len < 4\) \{.*?client->userdata = \(void \*\)\(uintptr_t\)\(atoi\(tmp\) & 0xff\);",
+     "/settings must read ?m=<n> (one byte)")
+need(ino, r"return handleSettings\(client, \(uint8_t\)\(uintptr_t\)client->userdata\);", "/settings must get the message")
+# the order handleSettings() sends the page in, and the parts of the block Web login / HTTPS
+hset = wf.split("int handleSettings(", 1)[1].split("\n}\n", 1)[0]
+need(hset, r"content == 1\) \{\s*webserver_send_content_P\(client, settingsForm1Head,[^\n]*\n\s*sendSecuritySection\(client, 0, message\);\s*\}"
+           r" else if \(client->content >= 2 && client->content <= 4\) \{\s*sendSecuritySection\(client, client->content - 1, message\);\s*\}"
+           r" else if \(client->content == 5\) \{\s*webserver_send_content_P\(client, settingsForm1, [^\n]*\n\s*webserver_send_content_P\(client, tzDataOptions,"
+           r".*?content == 6\) \{\s*webserver_send_content_P\(client, settingsForm2,",
+     "/settings must send the tabs, the block Web login / HTTPS, then the settings form")
+need(sec, r"case 0: \{\s*webserver_send_content_P\(client, webBodySecurityOpen,.*?message < HTTPS_MSG_PAGE_OFFSET \? webauthMessage\(message, &good\) : httpsMessage\(message - HTTPS_MSG_PAGE_OFFSET, &good\);"
+          r".*?sendMessageP\(client, msg, good\);.*?webBodySecurityHead.*?webauth_login_on\(\).*?webBodySecurityChange.*?webBodySecurityFirst.*?\} break;"
+          r"\s*case 1: \{\s*webserver_send_content_P\(client, webBodySecurityApiKey1,.*?webBodySecurityApiKey2.*?webBodySecurityApiKey3.*?webBodySecurityEnd.*?\} break;"
+          r"\s*case 2: \{\s*sendHttpsSection\(client, 0\);\s*\} break;\s*case 3: \{\s*sendHttpsSection\(client, 1\);\s*webserver_send_content_P\(client, webBodySecurityClose,[^\n]*\n\s*\} break;",
+     "the block must show the result, the section Web login, then the section HTTPS, then close")
 hs = wf.split("static void sendHttpsSection(", 1)[1].split("\n}\n", 1)[0]
-need(hs, r"message >= HTTPS_MSG_PAGE_OFFSET\) \{.*?httpsMessage\(message - HTTPS_MSG_PAGE_OFFSET, &good\)", "HTTPS messages in the HTTPS section")
-if "menuJS" in hs or "webFooter" in hs:
-    sys.exit("FAIL: the HTTPS section must not close the page (it goes on, also on the ESP8266)")
-# the pieces of the page in the order handleSecurity() sends them: every <div> closed once, the page at the end
-web_login = ["webBodySecurityOpen", "webBodySecurityBack", "webBodySecurityApiKey1", "webBodySecurityApiKey2", "webBodySecurityApiKey3", "webBodySecurityEnd", "webBodyHttpsHead"]
-for first in ("webBodySecurityFirst", "webBodySecurityChange"):
-    for https in (["webBodyHttpsNone"], ["webBodyHttpsForm1", "webBodyHttpsForm2", "webBodyHttpsForm3", "webBodyHttpsForm4", "webBodyHttpsCert", "webBodyHttpsEnd"]):
-        page = "".join(piece(n) for n in web_login[:2] + [first] + web_login[2:] + https + ["webBodySecurityClose"])
-        depth = 0
-        for m in re.finditer(r"<(/?)div\b", page):
-            depth += -1 if m.group(1) else 1
-            if depth < 0:
-                sys.exit(f"FAIL: /security closes more <div> than it opens ({first}, {https[0]})")
-        if depth != 0 or not piece("webBodySecurityClose").rstrip().endswith("</div>"):
-            sys.exit(f"FAIL: /security leaves {depth} <div> open ({first}, {https[0]})")
-# the help texts of /security stay short (one sentence per setting), the details are in the README
+need(hs, r"if \(part == 0\) \{\s*if \(!st\.available\) \{\s*webserver_send_content_P\(client, webBodyHttpsNone,[^\n]*\n\s*return;\s*\}\s*sendTextP\(client, webBodyHttpsHead\);",
+     "without HTTPS (ESP8266) only the one line")
+if "menuJS" in hs or "webFooter" in hs or "menuJS" in sec or "webFooter" in sec:
+    sys.exit("FAIL: the block Web login / HTTPS must not close the page (the settings form follows)")
+none = piece("webBodyHttpsNone").strip()
+if none.count("\n") or "<form" in none or "<h2" in none:
+    sys.exit(f"FAIL: without HTTPS one line only: {none}")
+need(html, r"webBodyRootLoginOff\[\].*?<a href='/settings#system'>[^<]*</a> \(Settings &rarr; System\)", "the start page must say where Web login is")
+need(html, r"webBodyLoginNoPassword\[\].*?<a href='/settings#system'>[^<]*</a> \(Settings &rarr; System\)", "the login page must say where Web login is")
+need(wa, r"Host names</i> in Settings &rarr; System \(section Web login\)", "the unknown host page must say where to add the name")
+need(wa, r"<a href='http://%s/settings#system'>", "the unknown host page must link the System tab")
+need(piece("webBodyApiKey2"), r"<a href='/settings#system'>Back</a>", "the API key page must lead back to the System tab")
+
+# the page as the browser gets it, on both boards and in both login states: forms not nested, each form
+# its own target, the controls of the settings form in the settings form, every <div> closed once
+from html.parser import HTMLParser
+
+
+class Page(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.depth, self.form, self.forms, self.errors, self.block, self.block_depth = 0, None, [], [], None, None
+        self.controls = []  # (name, action of the form it is in, inside the block Web login / HTTPS)
+        self.order = []
+
+    def handle_starttag(self, tag, attrs):
+        a = dict(attrs)
+        if tag == "div":
+            self.depth += 1
+            if a.get("id") == "security_settings":
+                self.block, self.block_depth = True, self.depth
+                self.order.append("block")
+                if a.get("data-tab") != "system" or "tab-block" not in a.get("class", "").split():
+                    self.errors.append("the block Web login / HTTPS must be a tab-block of the System tab")
+                if self.form is not None:
+                    self.errors.append("the block Web login / HTTPS is inside a form")
+        if tag == "form":
+            if self.form is not None:
+                self.errors.append(f"nested <form>: {a.get('action')} inside {self.form.get('action')}")
+            self.form = a
+            self.forms.append((a.get("action"), a.get("id"), bool(self.block)))
+            if a.get("id") == "settings_main":
+                self.order.append("main")
+        if tag in ("input", "select", "textarea", "button") and a.get("name"):
+            if a.get("form"):
+                self.errors.append("form= attribute not expected")
+            self.controls.append((a["name"], self.form.get("action") if self.form else None, bool(self.block)))
+
+    def handle_endtag(self, tag):
+        if tag == "div":
+            if self.block and self.depth == self.block_depth:
+                self.block = False
+            self.depth -= 1
+            if self.depth < 0:
+                self.errors.append("more </div> than <div>")
+        if tag == "form":
+            if self.form is None:
+                self.errors.append("</form> without <form>")
+            self.form = None
+
+
+SAMPLE_CERT = "<div class='setting-row'><label class='setting-label'>Made by</label><span>HeishaMon</span></div>"  # httpscert_info_html(): host test in tests/https
+for board in ("ESP8266", "ESP32"):
+    defs = {board} | ({"TLS_SUPPORT"} if board == "ESP32" else set())
+    pc = lambda n: cstr(html, n, defs)
+    for first in ("webBodySecurityFirst", "webBodySecurityChange"):
+        https = [pc("webBodyHttpsNone")] if board == "ESP8266" else [
+            pc("webBodyHttpsHead"), pc("webBodyHttpsForm1"), "running", pc("webBodyHttpsForm2"), "checked", pc("webBodyHttpsForm3"),
+            "<option value='0' selected>On</option>", pc("webBodyHttpsForm4"), SAMPLE_CERT, pc("webBodyHttpsCert"), "stats", pc("webBodyHttpsEnd")]
+        page = "".join([pc("settingsForm1Head"), pc("webBodySecurityOpen"), "<p style='color:var(--green)'><strong>Saved.</strong></p>",
+                        pc("webBodySecurityHead"), pc(first), pc("webBodySecurityApiKey1"), "not set", pc("webBodySecurityApiKey2"), "heishamon",
+                        pc("webBodySecurityApiKey3"), "", pc("webBodySecurityEnd")] + https +
+                       [pc("webBodySecurityClose"), pc("settingsForm1"), "<option value='UTC0'>UTC</option>", pc("settingsForm2")])
+        doc = Page()
+        doc.feed(page)
+        doc.close()
+        what = f"{board}, {first}"
+        if doc.errors or doc.depth != 0 or doc.form is not None:
+            sys.exit(f"FAIL: /settings ({what}): {doc.errors}, {doc.depth} <div> open, form open: {doc.form is not None}")
+        if doc.order != ["block", "main"]:
+            sys.exit(f"FAIL: /settings ({what}): the block Web login / HTTPS must come before the settings form: {doc.order}")
+        main = [f for f in doc.forms if f[1] == "settings_main"]
+        if len(main) != 1 or main[0][0] != "/savesettings" or main[0][2]:
+            sys.exit(f"FAIL: /settings ({what}): one settings form (/savesettings) outside the block: {doc.forms}")
+        sec_forms = [f for f in doc.forms if f[2]]
+        want = {"/security"} | ({"/https"} if board == "ESP32" else set())
+        if {f[0] for f in sec_forms} != want or len(sec_forms) + 1 != len(doc.forms):
+            sys.exit(f"FAIL: /settings ({what}): the forms of the block must post to {want} only: {doc.forms}")
+        n_https = sum(1 for f in sec_forms if f[0] == "/https")
+        if board == "ESP32" and n_https != 3:
+            sys.exit(f"FAIL: /settings ({what}): the HTTPS section must have its three forms: {sec_forms}")
+        n_sec = sum(1 for f in sec_forms if f[0] == "/security")
+        if n_sec != (4 if first == "webBodySecurityFirst" else 5):
+            sys.exit(f"FAIL: /settings ({what}): the section Web login must have all its forms: {sec_forms}")
+        stray = [c for c in doc.controls if c[1] is None]
+        if stray:
+            sys.exit(f"FAIL: /settings ({what}): controls outside every form: {stray}")
+        main_names = {c[0] for c in doc.controls if c[1] == "/savesettings"}
+        if any(c[2] for c in doc.controls if c[1] == "/savesettings"):
+            sys.exit(f"FAIL: /settings ({what}): a control of the settings form is in the block")
+        for n in ("wifi_hostname", "mqtt_server", "logMqtt", "use_1wire", "hotspot"):
+            if n not in main_names:
+                sys.exit(f"FAIL: /settings ({what}): {n} is not in the settings form")
+        for n in ("password", "repeat", "current", "hosts", "https", "http_mode", "cert", "key", "action"):
+            if n in main_names:
+                sys.exit(f"FAIL: /settings ({what}): {n} of the block is in the settings form")
+        if board == "ESP32" and SAMPLE_CERT not in page.split("id='security_settings'", 1)[1].split("id='settings_main'", 1)[0]:
+            sys.exit("FAIL: the certificate block must be in the System tab")
+# the tab JS shows the block with the System tab; /getsettings fills only the settings form, and the
+# browser's "invalid" check of the settings form opens the tab of the field
+tabjs = piece("settingsJS")
+need(tabjs, r"function openSettingsTab\(name\)\{\s*//[^\n]*\n\s*document\.querySelectorAll\('#settings_form \.panel\[data-tab\],#settings_form \.tab-block\[data-tab\]'\)",
+     "openSettingsTab() must show and hide the block Web login / HTTPS")
+need(tabjs, r"document\.getElementById\('settings_main'\)\.addEventListener\('invalid',function\(e\)\{\s*var p=e\.target\.closest\('\[data-tab\]'\);",
+     "the invalid handler must watch the settings form")
+js = piece("populategetsettingsJS")
+need(js, r"var mf=document\.getElementById\('settings_main'\);\s*for\(var k in j\)\{\s*var el=Array\.prototype\.filter\.call\(document\.getElementsByName\(k\),function\(e\)\{return e\.form===mf;\}\);",
+     "/getsettings must fill only the settings form (the block has fields of the same name)")
+# the help texts of the block stay short (one sentence per setting), the details are in the README
 readme = (ROOT / "README.md").read_text(encoding="utf-8")
 slugs = set()
 for h in re.findall(r"^#+ (.+)$", readme, re.M):
     slugs.add(re.sub(r"[^\w\- ]", "", h.strip().lower()).replace(" ", "-"))
-sec_pieces = web_login + ["webBodySecurityFirst", "webBodySecurityChange", "webBodyHttpsNone", "webBodyHttpsForm1", "webBodyHttpsForm2",
-                          "webBodyHttpsForm3", "webBodyHttpsForm4", "webBodyHttpsCert", "webBodyHttpsEnd", "webBodySecurityClose"]
+sec_pieces = ["webBodySecurityOpen", "webBodySecurityHead", "webBodySecurityFirst", "webBodySecurityChange", "webBodySecurityApiKey1",
+              "webBodySecurityApiKey2", "webBodySecurityApiKey3", "webBodySecurityEnd", "webBodyHttpsHead", "webBodyHttpsNone",
+              "webBodyHttpsForm1", "webBodyHttpsForm2", "webBodyHttpsForm3", "webBodyHttpsForm4", "webBodyHttpsCert", "webBodyHttpsEnd",
+              "webBodySecurityClose"]
 sec_html = "".join(piece(n) for n in sec_pieces)
 links = re.findall(r"<a href='https://github\.com/st03psn/HeishaMon#([\w-]+)'[^>]*>Details</a>", sec_html)
 if links != ["web-login-optional", "https-large-board-only"]:
-    sys.exit(f"FAIL: /security needs a Details link to the README for Web login and for HTTPS: {links}")
+    sys.exit(f"FAIL: the block needs a Details link to the README for Web login and for HTTPS: {links}")
 for anchor in links:
     if anchor not in slugs:
         sys.exit(f"FAIL: the Details link #{anchor} has no heading in README.md")
 for m in re.finditer(r"class='setting-(?:desc|hint)'[^>]*>(.*?)</(?:div|span)>", sec_html, re.S):
     text = re.sub(r"<[^>]+>|&\w+;", "x", m.group(1)).strip()
     if len(text) > 100 or text.count(". ") > 1:
-        sys.exit(f"FAIL: /security help text too long (details belong in the README): {text}")
-warn = re.sub(r"<[^>]+>", "", piece("webBodySecurityFirst").split('R"====(', 1)[1].split("<div class='panel'", 1)[0]).strip()
+        sys.exit(f"FAIL: help text too long (details belong in the README): {text}")
+warn = re.sub(r"<[^>]+>", "", piece("webBodySecurityFirst").split("<div class='panel'", 1)[0]).strip()
 if len(warn) > 140:
-    sys.exit(f"FAIL: /security warning too long: {warn}")
-need(ino, r"case WEBAUTH_ROUTE_HTTPS_PAGE: \{\s*header->ptr \+= sprintf_P\(\(char \*\)header->buffer, PSTR\(\"Location: /security#https\\r\\n", "GET /https must lead to /security#https")
-need(ino, r"PSTR\(\"Location: /security\?m=%u#https\\r\\nCache-Control: no-store\\r\\n\"\),\s*\(unsigned int\)\(HTTPS_MSG_PAGE_OFFSET \+ httpsFormResult\(client\)\)\)",
-     "POST /https must answer with the HTTPS section of /security")
-wa = (COMMON / "webauth.cpp").read_text()
-need(wa, r"Host names</i> in Settings &rarr; System &rarr; Access &amp; security \(/security\)", "the unknown host page must say where to add the name")
-need(sec, r"sendBodyStart\(client\);\s*webserver_send_content_P\(client, webBodySecurityOpen,", "/security must start with the menu and the tabs of the settings")
+    sys.exit(f"FAIL: warning too long: {warn}")
 need(wf, r"strcmp\(tmp->name\.c_str\(\), \"wifi_hostname\"\) == 0\) \{\s*if \(webauth_hostname_valid\(", "saveSettings() must validate the hostname")
 need(wf, r"strlcpy\(heishamonSettings->wifi_hostname, jsonDoc\[F\(\"wifi_hostname\"\)\].*?webauth_hostname_valid\(heishamonSettings->wifi_hostname\)",
      "loadSettings() must validate the stored hostname")
