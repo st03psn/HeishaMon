@@ -72,6 +72,10 @@ Rulesets can be validated and behavior-tested **off-device**: `Examples/Rules/ha
 
 How to release the fork: create an annotated tag `v<upstream version>-st03psn.<n>` (e.g. `v4.4.1-st03psn.1`, `<n>` counts up per fork release on the same upstream base) on `develop` or `main` and push it (`git push origin <tag>`). The workflow then publishes a normal (non-prerelease, latest) GitHub release with the assets `HeishaMon.ino.esp32-v<version>.bin`/`.md5` and `HeishaMon.ino.d1-v<version>.bin`/`.md5` (plus the md5-named binaries), release notes from the tag message and the generated changelog. These exact names and the version without `v` are what the Home Assistant integration (st03psn/heishamon-homeassistant, `custom_components/aquarea/update.py`) reads from `releases/latest`; do not rename them. Tags not starting with `v` still give a prerelease, which the integration ignores. Details in `README.md` ("Releases of this fork").
 
+## Fork status and hand-over
+
+This repository is the fork `st03psn/HeishaMon`. Before working here, read `docs/FORK-STAND.md` (German): what is done, how work is organised (branches, author agent, independent review, squash merge, what only the owner may do), open hardware tests and the next steps. `docs/UPSTREAM-EINREICHEN.md` (German) is the plan and checklist for sending the work to `heishamon/HeishaMon` and the integration to `kamaradclimber/heishamon-homeassistant`; the ready texts are in `docs/upstream-texte/`. The `docs/` folder is fork only and never goes upstream. The Home Assistant integration has its own `docs/FORK-STAND.md` in `st03psn/heishamon-homeassistant`.
+
 ## Reference docs worth knowing about
 
 - `README.md` (+ `README_DE.md`/`README_NL.md`/`README_FI.md` translations) — user-facing setup/usage and the full rules-engine syntax reference.
