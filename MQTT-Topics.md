@@ -1,6 +1,6 @@
 # MQTT Topics for HeishaMon
 
-`TOP...` IDs identify the normal decoded heat pump values; `XTOP...` and `OPT...` identify values from the extra data block and optional PCB. Not every MQTT topic needs such an ID: device status and event topics such as `LWT`, `log`, `stats`, `rules/state`, `rules/executed` and `flowlimit/...` are documented separately without a TOP number, and so are the GPIO and relay states (`gpio/...`).
+`TOP...` IDs identify the normal decoded heat pump values; `XTOP...` and `OPT...` identify values from the extra data block and optional PCB. Not every MQTT topic needs such an ID: device status and event topics such as `LWT`, `log`, `stats`, `rules/state`, `rules/executed`, `flowlimit/...` and `access/...` are documented separately without a TOP number, and so are the GPIO and relay states (`gpio/...`).
 
 ## Availability Topic:
 
@@ -54,6 +54,17 @@ While a heating surface is chosen, HeishaMon clamps every main command before it
 - mode or curve not known (invalid mode bits, a curve byte of the heat pump that is 0), a request outside -5..5 counts as a direct target and is clamped, a shift passes.
 
 The log line of the command says what was clamped, for example `SetZ1HeatRequestTemperature set to 40 [limit: Z1 heat request 40>35]`. When the data of the heat pump shows a value outside the limit (set at the remote controller, or before the limit was switched on), HeishaMon sends one correction, at most every 10 minutes, for the zones in use (`Zones_State`), cooling only while the operating mode can cool. A request is judged against the curve the heat pump reports, so when the heat pump does not take a curve correction the shift is still lowered (to -5 at most). A correction counts only when it could be queued; while it cannot, it is tried with every data block and logged at most once per 10 minutes. After 3 corrections without effect it stops correcting that value (curve or request, per zone and heating or cooling), logs a warning and `flowlimit/state` becomes `2`, until the settings change or a reboot. In listen only mode nothing is corrected.
+
+## Web Access State:
+
+Topic | Response/Description
+--- | ---
+access/login | Read-only, retained: `1` = a web password is set (web login on: programs need the API key, header `Authorization: Bearer <key>`), `0` = no password (login off). Also `1` when the stored login file is damaged (login stays on until a factory reset).
+access/https | Read-only, retained: `0` = HTTPS switched off, `1` = HTTPS running on port 443, `2` = HTTPS switched on but not running (not started yet, no network or no certificate, or the start failed; tried again every minute). Small board (ESP8266): always `0`.
+access/http_mode | Read-only, retained: the *Plain HTTP* setting, `0` = On, `1` = Redirect to HTTPS (pages only, the API stays on HTTP), `2` = Off (HTTPS only). Published also while HTTPS is off (it only takes effect while `access/https` is `1`). Small board (ESP8266, no HTTPS): always `0`.
+access/fingerprint | Read-only, retained: the SHA-256 fingerprint of the HTTPS certificate in use, exactly as *Settings → System → HTTPS → Certificate* shows it (uppercase hex pairs separated by colons, e.g. `AB:CD:...:EF`, 95 characters). **Empty payload** when no certificate is loaded (HTTPS never started since boot, small board); an empty retained payload removes the retained message on the broker, so a new subscriber then gets no message at all: treat a missing topic as "no certificate". Like the page, it shows the certificate last loaded since boot (also after HTTPS was switched off); an upload while HTTPS is stopped shows once HTTPS has started.
+
+The full topics are `<base>/access/...`, for example `panasonic_heat_pump/access/login`. They are published on MQTT connection/reconnection, within one loop pass after a value changes (web password set or removed, HTTPS started or stopped, HTTP mode changed, new or uploaded certificate loaded), and at the configured full-data resend interval (`updateAllTime`). They never carry a secret: no password, hash, salt, API key or private key, only whether a password is set and the public certificate fingerprint. The Home Assistant integration uses them to tell the owner when it needs the API key or the HTTPS fingerprint.
 
 ## Log Topic:
 
