@@ -1127,6 +1127,7 @@ int saveSettings(struct webserver_t *client, settingsStruct *heishamonSettings) 
 
   bool reconnectWiFi = false;
   bool wrongPassword = false;
+  failsafeListRejected = false; // only this save counts (the flag may be left over from one that ended on 111 / 112)
   JsonDocument jsonDoc;
 
   settingsToJson(jsonDoc, heishamonSettings); //stores current settings in a json document

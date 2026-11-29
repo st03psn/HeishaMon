@@ -551,6 +551,10 @@ static void testGlueBundle() {
   bool logged = false;
   for (auto &l : logs) logged |= l == "Command bundle: the result could not be published";
   CHECK(logged);
+  // the result is not logged itself (quotes in the websocket log, size of the MQTT log line)
+  logs.clear();
+  mqttBundle(payload.data(), payload.size());
+  CHECK(logs.size() == 1 && logs[0] == "Command bundle: answered on commands/result");
   // the longest topic base
   strcpy(heishamonSettings.mqtt_topic_base, std::string(127, 'b').c_str());
   sent.clear();

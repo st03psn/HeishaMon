@@ -773,8 +773,11 @@ void mqttBundle(const char *payload, unsigned int length) {
     snprintf_P(topic, topicSize, PSTR("%s/commands/result"), heishamonSettings.mqtt_topic_base);
     if (!mqtt_client.publish(topic, buffer, false)) {
       log_message(_F("Command bundle: the result could not be published"));
+    } else {
+      // not the result itself: its quotes would break the websocket log line, and with the log topic it may not
+      // fit the MQTT buffer (a failed log publish disconnects MQTT)
+      log_message(_F("Command bundle: answered on commands/result"));
     }
-    log_message(buffer);
   }
   free(buffer);
 }
@@ -1414,7 +1417,7 @@ void mqtt_callback(char* topic, byte* payload, unsigned int length) {
     } else if (strcmp_P(topic_command, PSTR("commands/result")) == 0) {
       // our own answer to a bundle (commands/# is subscribed): nothing to do
     } else if (strcmp_P(topic_command, PSTR("failsafe/heartbeat")) == 0) {
-      if (length > 0) failsafe_heartbeat(&failsafe, millis()); // empty: the removal of a retained message, no heartbeat
+      failsafe_heartbeat(&failsafe, millis()); // any payload (a retained one is removed on connect, before subscribing)
     } else if (strncmp(topic_command, mqtt_topic_commands, strlen(mqtt_topic_commands)) == 0)  // check for commands to heishamon
     {
       char* topic_sendcommand = topic_command + strlen(mqtt_topic_commands) + 1; //strip the first 9 "commands/" from the topic to get what we need

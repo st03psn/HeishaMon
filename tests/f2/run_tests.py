@@ -131,7 +131,9 @@ def glue_errors(f: dict) -> list:
             errors.append("mqtt_callback(): commands/bundle, commands/result and failsafe/heartbeat must be handled before the commands/ prefix")
         need(cb, r'PSTR\("commands/bundle"\)\) == 0\) \{[^\n]*\n\s*mqttBundle\(msg, length\);', "mqtt_callback(): commands/bundle -> mqttBundle(msg, length)")
         need(cb, r'PSTR\("commands/result"\)\) == 0\) \{\s*//[^\n]*\n\s*\} else if', "mqtt_callback(): the own commands/result is ignored")
-        need(cb, r'PSTR\("failsafe/heartbeat"\)\) == 0\) \{\s*if \(length > 0\) failsafe_heartbeat\(&failsafe, millis\(\)\);', "mqtt_callback(): a heartbeat arms the failsafe")
+        need(cb, r'PSTR\("failsafe/heartbeat"\)\) == 0\) \{\s*failsafe_heartbeat\(&failsafe, millis\(\)\);', "mqtt_callback(): a heartbeat (any payload) arms the failsafe")
+        if re.search(r'PSTR\("failsafe/heartbeat"\)\) == 0\) \{[^}]*\bif\b', cb):
+            errors.append("mqtt_callback(): every heartbeat counts, whatever the payload")
     except ValueError:
         errors.append("mqtt_callback() is missing")
     # the same command path as <base>/commands/<name>
@@ -200,6 +202,7 @@ def glue_errors(f: dict) -> list:
          "saveSettings(): the command list checked against the command tables, a refused list is not stored")
     need(ino, r'const uint8_t message = settingsSaveMessage\(\);.*?PSTR\("Location: /settings\?m=%u#system"\)', "the redirect after saving shows the refused list")
     need(wf, r"message == SETTINGS_MSG_FAILSAFE_LIST \? PSTR\(", "the settings page has a message for a refused list")
+    need(wf, r"bool wrongPassword = false;\s*failsafeListRejected = false;", "saveSettings(): the refused-list flag is reset at the start of each save")
     html = f["html"]
     need(html, r"<input type='checkbox' name='failsafe' value='enabled'>", "settings page: failsafe checkbox")
     need(html, r"<input type='number' name='failsafe_timeout' class='setting-input' min='2' max='1440'", "settings page: timeout 2..1440")
@@ -229,7 +232,8 @@ if errors:
 
 MUTATIONS = [
     ("ino", '      mqttBundle(msg, length);\n', ''),
-    ("ino", 'if (length > 0) failsafe_heartbeat(&failsafe, millis());', 'failsafe_heartbeat(&failsafe, millis());'),
+    ("ino", '      failsafe_heartbeat(&failsafe, millis()); //', '      if (length > 1) failsafe_heartbeat(&failsafe, millis()); //'),
+    ("wf", '  failsafeListRejected = false; // only this save counts', '  // only this save counts'),
     ("ino", 'return command_run(name, value, send_command, log_message, heishamonSettings.optionalPCB);', 'return command_run(name, value, send_command, log_message, false);'),
     ("commands", "  command_run(topic, msg, send_command, log_message, optionalPCB);\n}", "  (void)topic;\n}"),
     ("ino", "if (!mqtt_client.publish(topic, buffer, false))", "if (!mqtt_client.publish(topic, buffer, true))"),
