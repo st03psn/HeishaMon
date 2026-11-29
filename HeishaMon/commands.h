@@ -306,29 +306,37 @@ const cmdStruct commands[] PROGMEM = {
   { "SetDemandControlEnable", CMD_INSTALLER, CMD_OPTION(27, 0, 1) },
 };
 
+// maximum: the function refuses a payload outside 0..maximum (as String::toInt()), -1: it takes any payload
+#define OPT_ANY -1
+#define OPT_CHOICE_MAX 3
 struct optCmdStruct{
   char name[28];
   unsigned int (*func)(char *msg, char *log_msg);
+  int8_t maximum;
 };
 
 const optCmdStruct optionalCommands[] PROGMEM = {
   // optional PCB
-  { "SetHeatCoolMode", set_heat_cool_mode },
-  { "SetCompressorState", set_compressor_state },
-  { "SetSmartGridMode", set_smart_grid_mode },
-  { "SetExternalThermostat1State", set_external_thermostat_1_state },
-  { "SetExternalThermostat2State", set_external_thermostat_2_state },
-  { "SetDemandControl", set_demand_control },
-  { "SetPoolTemp", set_pool_temp },
-  { "SetBufferTemp", set_buffer_temp },
-  { "SetZ1RoomTemp", set_z1_room_temp },
-  { "SetZ1WaterTemp", set_z1_water_temp },
-  { "SetZ2RoomTemp", set_z2_room_temp },
-  { "SetZ2WaterTemp", set_z2_water_temp },
-  { "SetSolarTemp", set_solar_temp },
-  { "SetOptPCBByte9", set_byte_9 }
+  { "SetHeatCoolMode", set_heat_cool_mode, OPT_ANY },
+  { "SetCompressorState", set_compressor_state, OPT_ANY },
+  { "SetSmartGridMode", set_smart_grid_mode, OPT_CHOICE_MAX },
+  { "SetExternalThermostat1State", set_external_thermostat_1_state, OPT_CHOICE_MAX },
+  { "SetExternalThermostat2State", set_external_thermostat_2_state, OPT_CHOICE_MAX },
+  { "SetDemandControl", set_demand_control, OPT_ANY },
+  { "SetPoolTemp", set_pool_temp, OPT_ANY },
+  { "SetBufferTemp", set_buffer_temp, OPT_ANY },
+  { "SetZ1RoomTemp", set_z1_room_temp, OPT_ANY },
+  { "SetZ1WaterTemp", set_z1_water_temp, OPT_ANY },
+  { "SetZ2RoomTemp", set_z2_room_temp, OPT_ANY },
+  { "SetZ2WaterTemp", set_z2_water_temp, OPT_ANY },
+  { "SetSolarTemp", set_solar_temp, OPT_ANY },
+  { "SetOptPCBByte9", set_byte_9, OPT_ANY }
 };
 
 void send_heatpump_command(char* topic, char *msg, bool (*send_command)(byte*, int), void (*log_message)(char*), bool optionalPCB);
+// the same, with the result as HAIF_CMD_* (src/common/haif.h): accepted, unknown, invalid value, ...
+uint8_t command_run(const char *name, char *msg, bool (*send_command)(byte*, int), void (*log_message)(char*), bool optionalPCB);
+// would command_run() accept it (nothing is sent or changed)? For the failsafe command list
+uint8_t command_check(const char *name, const char *value, bool optionalPCB);
 bool saveOptionalPCB(byte* command, int length);
 bool loadOptionalPCB(byte* command, int length);

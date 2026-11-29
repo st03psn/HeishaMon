@@ -1751,6 +1751,24 @@ static const char settingsForm1[] FLASHPROG = R"====(
 R"====(
   </div></div>
   <div class='panel' data-tab='system' style='margin-bottom:16px'>
+  <div class='panel-header'><h3>Failsafe (Home Assistant heartbeat)</h3></div>
+  <div class='settings-grid'>
+    <div class='setting-row'><span class='setting-hint'>Home Assistant sends a heartbeat to the MQTT topic failsafe/heartbeat. If it stops for the timeout (also while MQTT or the network is down), HeishaMon sends the command list below once, so a last setting from Home Assistant (quiet mode, a curve shift, ...) does not stay forever. The next heartbeat arms it again; nothing is restored, Home Assistant sends its settings again. It never fires before the first heartbeat after a start. State on failsafe/state.</span></div>
+    <div class='setting-row'><label class='setting-label'>Enable failsafe</label><div style='display:flex;align-items:center;gap:10px'><div class='checkbox-wrap'><input type='checkbox' name='failsafe' value='enabled'></div></div></div>
+    <div class='setting-row'>
+      <label class='setting-label'>Timeout</label>
+      <div style='display:flex;align-items:center;gap:8px'>
+        <input type='number' name='failsafe_timeout' class='setting-input' min='2' max='1440' value='' style='width:80px'>
+        <span class='setting-hint'>minutes without a heartbeat (2 to 1440, default 15)</span>
+      </div>
+    </div>
+    <div class='setting-row'>
+      <label class='setting-label'>Commands</label>
+      <input type='text' name='failsafe_commands' maxlength='191' class='setting-input' value='' placeholder='SetQuietMode=0;SetZ1HeatRequestTemperature=0'>
+      <div class='setting-desc'>Name=Value, separated by ';', at most 10, the same commands as on MQTT. Checked when saved: a list with an unknown command or a refused value is not saved. Mind the mode: SetZ1HeatRequestTemperature=0 is a shift of 0 on a heating curve, but 0 &deg;C in direct mode.</div>
+    </div>
+  </div></div>
+  <div class='panel' data-tab='system' style='margin-bottom:16px'>
   <div class='panel-header'><h3>Time</h3></div>
   <div class='settings-grid'>
     <div class='setting-row'>

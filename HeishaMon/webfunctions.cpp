@@ -249,6 +249,7 @@ static void sendTextP(struct webserver_t *client, PGM_P text) {
 
 // the messages of the two sections share ?m=<n>: those of POST /https start at HTTPS_MSG_PAGE_OFFSET
 static_assert(WEBAUTH_RESULT_SAVE_FAILED < HTTPS_MSG_PAGE_OFFSET, "web login messages must stay below the HTTPS ones");
+static_assert(WEBAUTH_RESULT_SAVE_FAILED < SETTINGS_MSG_FAILSAFE_LIST && SETTINGS_MSG_FAILSAFE_LIST < HTTPS_MSG_PAGE_OFFSET, "the failsafe message must not be a web login or HTTPS one");
 static_assert(HTTPS_MSG_PAGE_OFFSET + HTTPS_MSG_UPLOAD_ERROR - HTTPSCERT_ERR_IO <= 255, "HTTPS messages must fit into ?m=<n> (one byte)");
 
 #ifdef ESP32
@@ -328,7 +329,8 @@ static void sendSecuritySection(struct webserver_t *client, uint8_t part, uint8_
     case 0: {
         webserver_send_content_P(client, webBodySecurityOpen, strlen_P(webBodySecurityOpen));
         bool good = false;
-        PGM_P msg = message < HTTPS_MSG_PAGE_OFFSET ? webauthMessage(message, &good) : httpsMessage(message - HTTPS_MSG_PAGE_OFFSET, &good);
+        PGM_P msg = message == SETTINGS_MSG_FAILSAFE_LIST ? PSTR("Failsafe: the command list was not saved, the previous one is kept. Each entry is Name=Value with a known command and a value it accepts, separated by ';', at most 10. The log says which entry was refused.")
+                    : message < HTTPS_MSG_PAGE_OFFSET ? webauthMessage(message, &good) : httpsMessage(message - HTTPS_MSG_PAGE_OFFSET, &good);
         if (msg != NULL) {
           sendMessageP(client, msg, good);
         }
@@ -665,6 +667,13 @@ void loadSettings(settingsStruct *heishamonSettings) {
             heishamonSettings->flowlimitCoolMin = (uint8_t)coolMin;
             flowlimit_configure(&flowlimit, flowSurface, heatMax, coolMin);
           }
+          {
+            // failsafe: a missing key (older config) is off, 15 minutes, no commands
+            heishamonSettings->failsafe = ( jsonDoc[F("failsafe")] == "enabled" ) ? true : false;
+            JsonVariant timeoutValue = jsonDoc[F("failsafe_timeout")];
+            heishamonSettings->failsafeTimeout = failsafe_timeout(timeoutValue.isNull() ? 0 : timeoutValue.as<long>());
+            strlcpy(heishamonSettings->failsafeCommands, jsonDoc[F("failsafe_commands")] | "", sizeof(heishamonSettings->failsafeCommands));
+          }
 #ifdef ESP32          
           heishamonSettings->proxy = ( jsonDoc[F("proxy")] == "enabled" ) ? true : false;
           heishamonSettings->proxyBlockWrites = ( jsonDoc[F("proxyBlockWrites")] == "enabled" ) ? true : false;
@@ -976,6 +985,9 @@ void settingsToJson(JsonDocument &jsonDoc, settingsStruct *heishamonSettings) {
   jsonDoc[F("flowlimit_surface")] = heishamonSettings->flowlimitSurface;
   jsonDoc[F("flowlimit_heat_max")] = heishamonSettings->flowlimitHeatMax;
   jsonDoc[F("flowlimit_cool_min")] = heishamonSettings->flowlimitCoolMin;
+  jsonDoc[F("failsafe")] = heishamonSettings->failsafe ? "enabled" : "disabled";
+  jsonDoc[F("failsafe_timeout")] = heishamonSettings->failsafeTimeout;
+  jsonDoc[F("failsafe_commands")] = heishamonSettings->failsafeCommands;
   jsonDoc[F("waitTime")] = heishamonSettings->waitTime;
   jsonDoc[F("waitDallasTime")] = heishamonSettings->waitDallasTime;
   jsonDoc[F("dallasResolution")] = heishamonSettings->dallasResolution;
@@ -1097,15 +1109,32 @@ bool passwordWasChanged(const char *returned) {
     return false;
 }
 
+// the failsafe command list of the last save was refused: the redirect to /settings shows the message
+static bool failsafeListRejected = false;
+
+static uint8_t checkFailsafeEntry(const char *name, const char *value, void *ctx) {
+  return command_check(name, value, *(const bool *)ctx);
+}
+
+extern struct failsafe_t failsafe; // HeishaMon.ino
+
+uint8_t settingsSaveMessage(void) {
+  const uint8_t message = failsafeListRejected ? SETTINGS_MSG_FAILSAFE_LIST : 0;
+  failsafeListRejected = false;
+  return message;
+}
+
 int saveSettings(struct webserver_t *client, settingsStruct *heishamonSettings) {
   const char *wifi_ssid = NULL;
   const char *wifi_password = NULL;
   const char *mqtt_password = NULL;
   const char *new_ota_password = NULL;
   const char *current_ota_password = NULL;
+  const char *failsafe_commands = NULL;
 
   bool reconnectWiFi = false;
   bool wrongPassword = false;
+  failsafeListRejected = false; // only this save counts (the flag may be left over from one that ended on 111 / 112)
   JsonDocument jsonDoc;
 
   settingsToJson(jsonDoc, heishamonSettings); //stores current settings in a json document
@@ -1120,6 +1149,7 @@ int saveSettings(struct webserver_t *client, settingsStruct *heishamonSettings) 
   jsonDoc[F("logSerial1")] = String("disabled");
   jsonDoc[F("optionalPCB")] = String("disabled");
   jsonDoc[F("opentherm")] = String("disabled");
+  jsonDoc[F("failsafe")] = String("disabled");
   for (int g = 1; g < NUMBER_OF_TOPIC_GROUPS; g++) {
     char key[sizeof(topicGroupKeys[0])];
     strcpy_P(key, topicGroupKeys[g]);
@@ -1204,6 +1234,12 @@ int saveSettings(struct webserver_t *client, settingsStruct *heishamonSettings) 
       jsonDoc[F("ntp_servers")] = tmp->value;
     } else if (strcmp(tmp->name.c_str(), "timezone") == 0) {
       jsonDoc[F("timezone")] = tmp->value;
+    } else if (strcmp(tmp->name.c_str(), "failsafe") == 0) {
+      jsonDoc[F("failsafe")] = tmp->value;
+    } else if (strcmp(tmp->name.c_str(), "failsafe_timeout") == 0) {
+      jsonDoc[F("failsafe_timeout")] = failsafe_timeout(atol(tmp->value.c_str()));
+    } else if (strcmp(tmp->name.c_str(), "failsafe_commands") == 0) {
+      failsafe_commands = tmp->value.c_str(); // checked after the loop, with the optional PCB setting of this form
     } else if (strcmp(tmp->name.c_str(), "flowlimit_surface") == 0) {
       jsonDoc[F("flowlimit_surface")] = atoi(tmp->value.c_str());
     } else if (strcmp(tmp->name.c_str(), "flowlimit_heat_max") == 0) {
@@ -1267,6 +1303,23 @@ int saveSettings(struct webserver_t *client, settingsStruct *heishamonSettings) 
     tmp = tmp->next;
   }
 
+  if (failsafe_commands != NULL) {
+    // checked against the command tables (names and values, as a command would be built; an optional PCB command
+    // only with "Emulate optional PCB" on): a list that would not work is not saved, the previous one is kept and
+    // the settings page says so
+    bool optionalPCB = jsonDoc[F("optionalPCB")] == "enabled";
+    char err[128];
+    if (failsafe_list_valid(failsafe_commands, checkFailsafeEntry, &optionalPCB, err, sizeof(err))) {
+      jsonDoc[F("failsafe_commands")] = failsafe_commands;
+    } else {
+      failsafeListRejected = true;
+      char msg[192];
+      snprintf_P(msg, sizeof(msg), PSTR("Failsafe command list not saved, the previous one is kept: %s"), err);
+      haif_log_safe(msg); // echoes the input
+      log_message(msg);
+    }
+  }
+
   if (new_ota_password != NULL && strlen(new_ota_password) > 0 && current_ota_password != NULL && strlen(current_ota_password) > 0) {
     if (strcmp(heishamonSettings->ota_password, current_ota_password) == 0) {
       jsonDoc[F("ota_password")] = new_ota_password;
@@ -1291,6 +1344,7 @@ int saveSettings(struct webserver_t *client, settingsStruct *heishamonSettings) 
 
   saveJsonToFile(jsonDoc, "/config.json"); //save to config file
   loadSettings(heishamonSettings); //load config file to current settings
+  failsafe_restart(&failsafe, millis()); // a shorter timeout counts from now, not from the last heartbeat
 
   while (client->userdata) {
     tmp = (struct websettings_t *)client->userdata;
@@ -1312,50 +1366,38 @@ int saveSettings(struct webserver_t *client, settingsStruct *heishamonSettings) 
   return 0;
 }
 
+// The arguments of the settings form as a list, the newest first (saveSettings() reads them). A value longer than
+// the webserver buffer (WEBSERVER_BUFFER_SIZE: 128 bytes on the ESP8266, 512 on the ESP32) comes as several
+// arguments of the same name, one right after the other, in order: they are joined to one value, at most
+// SETTINGS_VALUE_MAX characters (longer than any setting, so a cut value is still refused or cut by the setting).
 int cacheSettings(struct webserver_t *client, struct arguments_t * args) {
-  struct websettings_t *tmp = (struct websettings_t *)client->userdata;
-  while (tmp) {
-    /*
-        this part is useless as websettings is always NULL at start of a new POST
-        it will only interrate over already POSTed args which are pushed on the list below
-        we only need to find the tail of the list
-        /
-
-      if (strcmp(tmp->name.c_str(), (char *)args->name) == 0) {
-        char *cpy = (char *)malloc(args->len + 1);
-        memset(cpy, 0, args->len + 1);
-        memcpy(cpy, args->value, args->len);
-        tmp->value += cpy;
-        free(cpy);
-        break;
-      }
-    */
-    tmp = tmp->next;
-  }
-  if (tmp == NULL) {
-    websettings_t *node = new websettings_t;
+  struct websettings_t *head = (struct websettings_t *)client->userdata;
+  const bool more = head != NULL && args->value != NULL && strcmp(head->name.c_str(), (char *)args->name) == 0;
+  struct websettings_t *node = head;
+  if (!more) {
+    node = new websettings_t;
     if (node == NULL) {
       Serial1.printf("Out of memory %s:#%d\n", __FUNCTION__, __LINE__);
       ESP.restart();
       exit(-1);
     }
-    node->next = NULL;
+    node->next = head;
     node->name += (char *)args->name;
-    if (args->value != NULL) {
-      char *cpy = (char *)malloc(args->len + 1);
-      if (node == NULL) {
-        Serial1.printf("Out of memory %s:#%d\n", __FUNCTION__, __LINE__);
-        ESP.restart();
-        exit(-1);
-      }
-      memset(cpy, 0, args->len + 1);
-      strncpy(cpy, (char *)args->value, args->len);
-      node->value += cpy;
-      free(cpy);
-    }
-
-    node->next = (struct websettings_t *)client->userdata;
     client->userdata = node;
+  }
+  if (args->value != NULL && node->value.length() < SETTINGS_VALUE_MAX) {
+    size_t length = args->len;
+    if (node->value.length() + length > SETTINGS_VALUE_MAX) length = SETTINGS_VALUE_MAX - node->value.length();
+    char *cpy = (char *)malloc(length + 1);
+    if (cpy == NULL) {
+      Serial1.printf("Out of memory %s:#%d\n", __FUNCTION__, __LINE__);
+      ESP.restart();
+      exit(-1);
+    }
+    memcpy(cpy, (char *)args->value, length);
+    cpy[length] = '\0';
+    node->value += cpy;
+    free(cpy);
   }
 
   return 0;

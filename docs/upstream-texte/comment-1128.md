@@ -1,0 +1,18 @@
+An implementation is ready on [`st03psn:upstream-https`](https://github.com/st03psn/HeishaMon/tree/upstream-https), one commit on top of #<webserver PR> and #1123. I will open the PR only if you want HTTPS.
+
+**Design**
+- ESP32 only, off by default. Not compiled for ESP8266.
+- No second server. The existing webserver also listens on 443. TLS connections use normal client slots (max 3) and pass the same `webauth_request` checks.
+- Self-signed ECDSA P-256 certificate created on first start. Own certificate can be uploaded. The page shows the SHA-256 fingerprint.
+- Plain HTTP while HTTPS runs: On / Redirect (browser pages to HTTPS, API stays on HTTP) / Off. The setup hotspot always stays on HTTP.
+- One handshake step per `loop()` pass, max 6 full handshakes per 10 s, session resumption. TLS buffers in PSRAM.
+
+**Your questions**
+1. HTTPS at all: I suggest it as opt-in on ESP32. Without it the password and API key are sent in clear text.
+2. Refactor of `webserver.cpp`: the refactor is #<webserver PR>. CurlyMoo's structure stays: same slots, send list and callback.
+3. Second port with its own setting: fixed port 443, two settings (HTTPS on/off, HTTP mode).
+4. ESP8266: unchanged and supported, no HTTPS (about 40 kB RAM per TLS connection).
+
+**Tests:** `tests/https` builds mbedtls 3.6.6 (the ESP32 core's version) and checks certificates, upload checks and a stepped TLS connection against Python's `ssl`.
+
+**Hardware:** runs on my ESP32-S3. I have not measured the timing of the final version yet.
