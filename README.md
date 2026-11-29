@@ -20,6 +20,8 @@ Releases of this fork are on [its releases page](https://github.com/st03psn/Heis
 
 Versions are `<upstream version>-st03psn.<n>`, for example `4.4.1-st03psn.1`: the upstream release the fork is based on, then a counter that starts at 1 and goes up with each fork release on that base. The board reports this version (without `v`), the tag is `v<version>`. The integration offers `4.4.1-st03psn.2` to a board with `4.4.1-st03psn.1` and `4.4.2-st03psn.1` to both; it does not offer a fork release to a board with the upstream release of the same number (`4.4.1`) or the other way round (install that one by its version with `update.install`). Alpha and nightly builds (`Alpha-<sha>`, `Nightly-<sha>`) are never offered an update automatically.
 
+Status of the fork, plan for sending the work to the original project and hand-over notes (German): [docs/FORK-STAND.md](docs/FORK-STAND.md) and [docs/UPSTREAM-EINREICHEN.md](docs/UPSTREAM-EINREICHEN.md).
+
 **How to release the fork:** on an up to date `develop` (or `main`), create an annotated tag and push it:
 
 ```bash
