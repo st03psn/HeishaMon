@@ -1419,6 +1419,16 @@ int8_t webserver_cb(struct webserver_t *client, void *dat) {
           case WEBAUTH_ROUTE_HTTPS_POST: {
               return httpsFormArgs(client, args);
             } break;
+          case 120: {
+              // ?m=<n>: the result of a form Web login / HTTPS, shown in the System tab (one byte, like GET /login)
+              if (args->value != NULL && strcmp_P((const char *)args->name, PSTR("m")) == 0 && args->len > 0 && args->len < 4) {
+                char tmp[4];
+                memcpy(tmp, args->value, args->len);
+                tmp[args->len] = 0;
+                client->userdata = (void *)(uintptr_t)(atoi(tmp) & 0xff);
+              }
+              return 0;
+            } break;
           case 60: {
               snprintf_P(log_msg, LOG_MSG_SIZE, PSTR("Dallas alias changed address %s to alias %s"), args->name, args->value);
               log_message(log_msg);
@@ -1597,7 +1607,10 @@ int8_t webserver_cb(struct webserver_t *client, void *dat) {
               return handleLogin(client, webauth_query_message(client));
             } break;
           case WEBAUTH_ROUTE_SECURITY_PAGE: {
-              return handleSecurity(client, webauth_query_message(client));
+              if (client->content == 0) {
+                webserver_send(client, 302, (char *)"text/html", 0); // Location: /settings#system (Web login and HTTPS are in the System tab)
+              }
+              return 0;
             } break;
           case WEBAUTH_ROUTE_SECURITY_POST: {
               if (webauth_write_answer(client) == 1) {
@@ -1619,14 +1632,14 @@ int8_t webserver_cb(struct webserver_t *client, void *dat) {
             } break;
           case WEBAUTH_ROUTE_HTTPS_PAGE: {
               if (client->content == 0) {
-                webserver_send(client, 302, (char *)"text/html", 0); // the HTTPS section of the access page
+                webserver_send(client, 302, (char *)"text/html", 0); // Location: /settings#system
               }
               return 0;
             } break;
           case WEBAUTH_ROUTE_HTTPS_POST: {
               if (client->content == 0) {
                 httpsFormProcess(client);
-                webserver_send(client, 302, (char *)"text/html", 0); // Location: /security?m=<offset + result>#https
+                webserver_send(client, 302, (char *)"text/html", 0); // Location: /settings?m=<offset + result>#system
                 httpsFormFree(client);  // the webserver drops userdata after the answer
               }
               return 0;
@@ -1742,7 +1755,7 @@ int8_t webserver_cb(struct webserver_t *client, void *dat) {
               return settingsReconnectWifi(client, &heishamonSettings);
             } break;
           case 120: {
-              return handleSettings(client);
+              return handleSettings(client, (uint8_t)(uintptr_t)client->userdata); // ?m=<n>, 0 without
             } break;
           case 130: {
               return getSettings(client, &heishamonSettings);
@@ -1873,12 +1886,13 @@ int8_t webserver_cb(struct webserver_t *client, void *dat) {
           case WEBAUTH_ROUTE_HTTP_OFF: {
               return webauth_create_header(client, header);
             } break;
+          case WEBAUTH_ROUTE_SECURITY_PAGE:
           case WEBAUTH_ROUTE_HTTPS_PAGE: {
-              header->ptr += sprintf_P((char *)header->buffer, PSTR("Location: /security#https\r\nCache-Control: no-store\r\n"));
+              header->ptr += sprintf_P((char *)header->buffer, PSTR("Location: /settings#system\r\nCache-Control: no-store\r\n"));
               return -1;
             } break;
           case WEBAUTH_ROUTE_HTTPS_POST: {
-              header->ptr += sprintf_P((char *)header->buffer, PSTR("Location: /security?m=%u#https\r\nCache-Control: no-store\r\n"),
+              header->ptr += sprintf_P((char *)header->buffer, PSTR("Location: /settings?m=%u#system\r\nCache-Control: no-store\r\n"),
                                        (unsigned int)(HTTPS_MSG_PAGE_OFFSET + httpsFormResult(client)));
               return -1;
             } break;

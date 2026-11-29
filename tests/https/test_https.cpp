@@ -673,7 +673,7 @@ static int serve(const char *file, int connections) {
   return 0;
 }
 
-/* the certificate block of /security: every value in its own element, escaped, the markup intact */
+/* the certificate block of the System tab (/settings): every value in its own element, escaped, the markup intact */
 static void html_emit(void *ctx, const char *text, size_t len) {
   ((std::string *)ctx)->append(text, len);
 }
