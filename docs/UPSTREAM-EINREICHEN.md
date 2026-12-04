@@ -1,17 +1,20 @@
 # Alles beim Original einreichen: Plan und Stand
 
-Stand: 29.11.2026. Betrifft zwei Originale:
+Stand: 04.12.2026. Betrifft zwei Originale:
 
 * Firmware: `heishamon/HeishaMon` (Zweig `main`)
 * Integration: `kamaradclimber/heishamon-homeassistant` (Zweig `main`)
 
-**Eingereicht ist bisher nichts neu.** Der Besitzer hat vorher selbst zwei PRs und eine Frage offen:
+**Neu eingereicht:** Schritt 1 als PR #1145 (02.12.2026, vom PC des Besitzers mit `gh`, Weg B). CI des Originals grün, noch keine Antwort.
+
+Dazu sind vom Besitzer offen:
 
 | Nummer | Was | Plan |
 |---|---|---|
-| PR #1123 (Original) | Webanmeldung, erste Fassung | Titel und Beschreibung ersetzen, Zweig `web-login` neu bauen (Abschnitt 4, Schritt 2) |
+| PR #1145 (Original) | Webserver (Schritt 1) | Eingereicht. Auf Antwort der Maintainer warten |
+| PR #1123 (Original) | Webanmeldung, erste Fassung | Titel und Beschreibung ersetzen, Zweig `web-login` neu bauen (Abschnitt 4, Schritt 2), danach Hinweis „Depends on #1145“ |
 | PR #1124 (Original) | Update-Passwort für die Firmware | Mit Kommentar schließen: Text `upstream-texte/comment-1124-close.md` |
-| Issue #1128 (Original) | Frage der Maintainer zu HTTPS | Kommentar `upstream-texte/comment-1128.md`, erst wenn der Webserver-PR eine Nummer hat |
+| Issue #1128 (Original) | Frage der Maintainer zu HTTPS | Kommentar `upstream-texte/comment-1128.md` (mit Übersicht der Reihe, nennt #1145). Postet der Besitzer selbst |
 
 ## 1. Warum Claude das nicht selbst einreichen kann
 
@@ -20,6 +23,8 @@ Stand: 29.11.2026. Betrifft zwei Originale:
 * Die Session darf auch keine Tags pushen (`403`).
 * Eine Zusatz-Session mit dem **Fork** als Quelle (so wie bei einem früheren PR #434, den der Besitzer aus Claude heraus geöffnet hat) wäre ein dritter Weg. Ungetestet.
 * Zwei Zusatz-Sessions von heute (Titel „Submit upstream PRs to heishamon/HeishaMon“ und „Submit upstream PR to heishamon-homeassistant“) sind noch offen und können archiviert werden.
+
+* **Ausnahme:** Eine Claude-Sitzung auf dem PC des Besitzers nutzt dessen `gh`-Anmeldung und kann damit beim Original einreichen (so entstand #1145). Nur nach ausdrücklichem „einreichen“ des Besitzers; Kommentare postet der Besitzer weiter selbst.
 
 **Deshalb bereitet Claude die Zweige und Texte vor, und der Besitzer klickt.** Zwei Wege:
 
@@ -56,23 +61,25 @@ Die fertigen Funktionen sind als einzelne Squash-Commits in `develop` des Forks 
 
 | Zweig | Commit | Inhalt | Zustand |
 |---|---|---|---|
-| `upstream-webserver` | `dd65273` | Webserver entscheidet vor der Bearbeitung (entspricht #19) | Gegen `develop` abgleichen: #19 enthielt später eigene Korrekturen (Log-Überläufe, Prüfsumme der Firmware, `/command`-Wert) |
-| `web-login` | `ad4e37b` | Webanmeldung (Kopf des PR #1123) | **Veraltet.** Menü-Stand vor #21/#25/#28 (Reiter in den Einstellungen, jetzt Abschnitt im Reiter System), ohne #22-Nacharbeit (Sperre) |
-| `upstream-https` | `bd484c4` | HTTPS | **Veraltet.** Vor #27 (Zertifikatsanzeige, Puffer-Überlauf bereits dort behoben), vor #28 |
+| `upstream-webserver` | `dd65273` | Webserver entscheidet vor der Bearbeitung (entspricht #19) | **Eingereicht als #1145.** Inhalt gleich dem Squash-Commit #19 (am 02.12. verglichen) |
+| `web-login` | `ad4e37b` | Webanmeldung (Kopf des PR #1123) | `webauth` entspricht dem Stand nach #22 (Sperre enthalten; am 04.12. verglichen). Oberfläche: eigene Seite /security. Die Verlagerung in den Reiter System (#28) steckt seit dem Neubau im Commit von `upstream-https`. Text und Titel von #1123 trotzdem noch anpassen (Schritt 2) |
+| `upstream-https` | `2f0a860` | HTTPS (#24, #25, #27, #28 ohne Fork-Teile) | **Neu gebaut am 04.12.2026** als ein Commit auf `web-login` (`ad4e37b`, Kopf von #1123) und #1145. Enthält auch die Verlagerung von Webanmeldung und HTTPS direkt in den Reiter System (#28). Restunterschied zu `develop` (`7a1a2e4`) nur: Installer-Befehle, Startseite (#18), Hotspot (#22 Teil A), Vorlaufgrenze (#23), Fork-Releases (#26). „Details“-Links zeigen auf `heishamon/HeishaMon`. Alter Stand war `bd484c4` |
 
 **Neu zu bauen** (es gibt noch keinen Zweig): Einrichtungs-WLAN (#22 Teil A), Vorlaufgrenze (#23), Zugangsstatus (#29), Schnittstelle zu HA (#30).
 
 ## 4. Firmware: Reihenfolge der PRs ans Original
 
+**Zusammenhang sichtbar machen:** Jeder PR der Sicherheitsreihe (Schritte 1, 2, 3, 5, 6) beginnt mit dem Abschnitt „Part of a series: securing the web interface, up to HTTPS on the ESP32-S3“: Ziel, Liste aller Schritte, welcher dieser ist; noch nicht eingereichte als „planned“. Vorlage: Kopf von `upstream-texte/pr-webserver.md`. Bekommt ein Schritt eine Nummer, wird sie in den offenen PRs der Reihe nachgetragen (Besitzer). Die Vorlaufgrenze (Schritt 4) gehört nicht zur Reihe und läuft getrennt.
+
 Jeder Schritt ist ein Zweig, der auf dem vorigen aufbaut („gestapelt“); beim Einreichen immer den Vorgänger zuerst. Der Zweigname ist ein Vorschlag.
 
 | Schritt | Zweig | Inhalt (Quelle im Fork) | Hängt ab von | Text |
 |---|---|---|---|---|
-| 1 | `upstream-webserver` | Webserver (#19) | – | `pr-webserver.md` |
+| 1 | `upstream-webserver` | Webserver (#19) | – | `pr-webserver.md` – **eingereicht: #1145** |
 | 2 | `upstream-login` (der Zweig `web-login` wird ersetzt, PR #1123 zeigt darauf) | Webanmeldung (#20, #21, Sperre aus #22, Abschnitt im Reiter System aus #25/#28) | 1 | `pr-1123-body.md` |
 | 3 | `upstream-hotspot` | Einrichtungs-WLAN nur auf Knopfdruck (#22 Teil A) | 2 (teilt `webauth`) | neu zu schreiben |
 | 4 | `upstream-flowlimit` | Vorlaufgrenze je Heizfläche (#23) | 1 | neu zu schreiben |
-| 5 | `upstream-https` | HTTPS nur ESP32-S3 (#24, #27, HTTPS-Teil von #28) | 2 | Frage in Issue #1128 zuerst klären. Der Text `comment-1128.md` nennt den Zweig `upstream-https` und gilt erst nach dem Neubau |
+| 5 | `upstream-https` | HTTPS nur ESP32-S3 (#24, #25, #27, #28) | 2 | Zweig neu gebaut (`2f0a860`). Frage in Issue #1128 zuerst klären; `comment-1128.md` passt zum Zweig. **Wird #1123 neu gebaut (Schritt 2), muss `upstream-https` danach erneut darauf gesetzt werden** |
 | 6 | `upstream-access-state` | Zugangsstatus per MQTT (#29) | 2, 5 | neu zu schreiben |
 | 7 | `upstream-ha-interface` | Selbstauskunft, Befehlsbündel, Grundsicherung (#30) | 6 (gleiche Dateien) | neu zu schreiben |
 
