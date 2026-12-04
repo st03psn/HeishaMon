@@ -789,7 +789,7 @@ static const char webBodyStart3[] FLASHPROG = R"====(</div>
 static const char webBodyRootLoginOff[] FLASHPROG = R"====(
 <div class='firmware-warning' style='margin:16px 24px 0'>
   <strong>No web password is set.</strong> Every device in your network can control this HeishaMon, change its settings and upload firmware,
-  and the first one to set a web password owns the login. <a href='/security'>Set a web password now</a> (Settings &rarr; System &rarr; Access &amp; security)
+  and the first one to set a web password owns the login. <a href='/settings#system'>Set a web password now</a> (Settings &rarr; System)
 </div>
 )====";
 
@@ -801,7 +801,7 @@ static const char webFooter[] FLASHPROG = "</body></html>";
 static const char menuJS[] FLASHPROG = R"====(
 <script>
 document.addEventListener('DOMContentLoaded', function(){
-  // /security (Access & security) belongs to the System tab of the settings
+  // /security answers only a new API key (POST); its forms are in the System tab of the settings
   var here = window.location.pathname === '/security' ? '/settings' : window.location.pathname;
   document.querySelectorAll('#sideNav a').forEach(function(link){
     if (link.getAttribute('href') === here) {
@@ -908,9 +908,9 @@ function attemptReconnect(){
 }
 function startWebsockets(){
   if(typeof MozWebSocket!='undefined'){
-    oWebsocket=new MozWebSocket('ws://'+location.host+'/ws');
+    oWebsocket=new MozWebSocket((location.protocol=='https:'?'wss://':'ws://')+location.host+'/ws');
   } else if(typeof WebSocket!='undefined'){
-    oWebsocket=new WebSocket('ws://'+location.host+'/ws');
+    oWebsocket=new WebSocket((location.protocol=='https:'?'wss://':'ws://')+location.host+'/ws');
   }
   if(oWebsocket){
     oWebsocket.onopen=function(){bConnected=true;};
@@ -1551,20 +1551,21 @@ function updateGPIORowVisibility(){
   });
 }
 function openSettingsTab(name){
-  document.querySelectorAll('#settings_form .panel').forEach(function(p){
+  // the panels of the settings form and the block Web login / HTTPS (its own forms, outside the settings form)
+  document.querySelectorAll('#settings_form .panel[data-tab],#settings_form .tab-block[data-tab]').forEach(function(p){
     p.style.display=p.getAttribute('data-tab')==name?'':'none';
   });
   document.querySelectorAll('#settings_tabs button').forEach(function(b){
     b.classList.toggle('active',b.getAttribute('data-tab')==name);
   });
-  try{history.replaceState(null,'','#'+name);}catch(e){}
+  try{history.replaceState(null,'',location.pathname+'#'+name);}catch(e){}
 }
 (function(){
   // open the tab from the address, and the tab of a field the browser refuses on save
   var name=location.hash.substring(1);
   openSettingsTab(document.querySelector("#settings_tabs button[data-tab='"+name+"']")?name:'basic');
-  document.querySelector('#settings_form form').addEventListener('invalid',function(e){
-    var p=e.target.closest('.panel');
+  document.getElementById('settings_main').addEventListener('invalid',function(e){
+    var p=e.target.closest('[data-tab]');
     if(p)openSettingsTab(p.getAttribute('data-tab'));
   },true);
 })();
@@ -1608,7 +1609,7 @@ static const char caUploadJS[] PROGMEM = R"====(
 )====";
 #endif
 
-static const char settingsForm1[] FLASHPROG = R"====(
+static const char settingsForm1Head[] FLASHPROG = R"====(
 <div class='main-content' style='max-width:780px;margin:0 auto'>
 <div id='loading_settings' class='loading-overlay'>
   <div class='spinner'></div> Loading settings…
@@ -1621,13 +1622,12 @@ static const char settingsForm1[] FLASHPROG = R"====(
     <button type='button' data-tab='advanced' onclick="openSettingsTab('advanced')">Advanced</button>
     <button type='button' data-tab='system' onclick="openSettingsTab('system')">System</button>
   </nav>
-  <form accept-charset='UTF-8' action='/savesettings' method='POST'>
-  <div class='panel' data-tab='system' id='access_panel' style='margin-bottom:16px'>
-  <div class='panel-header'><h3>Access &amp; security</h3></div>
-  <div class='settings-grid'>
-    <div class='setting-row'><label class='setting-label'>Status</label><span id='access_status'>&hellip;</span></div>
-    <div class='setting-row'><a href='/security' class='btn btn-primary'>Open Access &amp; security</a><span class='setting-hint'>Web password, API key and host names.</span></div>
-  </div></div>
+)====";
+
+// the settings form; in front of it handleSettings() sends the block Web login / HTTPS of the System tab
+// (forms of their own: HTML forms cannot be nested)
+static const char settingsForm1[] FLASHPROG = R"====(
+  <form id='settings_main' accept-charset='UTF-8' action='/savesettings' method='POST'>
   <div class='panel' data-tab='basic' style='margin-bottom:16px'>
   <div class='panel-header'><h3>Network</h3></div>
   <div class='settings-grid'>
@@ -2090,8 +2090,10 @@ R"====(
 )===="
 #endif
 R"====(
+      // only the controls of the settings form: the forms Web login / HTTPS have fields of the same name (https, http_mode)
+      var mf=document.getElementById('settings_main');
       for(var k in j){
-        var el=document.getElementsByName(k);
+        var el=Array.prototype.filter.call(document.getElementsByName(k),function(e){return e.form===mf;});
         if(el.length>0){
           if(['text','number','password'].indexOf(el[0].type)>-1){el[0].value=j[k];}
           if(el[0].type=='checkbox'&&(j[k] === 'enabled' || j[k] === 1)){
@@ -2102,11 +2104,6 @@ R"====(
           if(el[0].type=='radio'){for(var x=0;x<el.length;x++){if(el[x].value==j[k])el[x].checked=true;}}
           if(el[0].type.indexOf('select')>-1){var ch=el[0].childNodes;for(var x=0;x<ch.length;x++){if(ch[x].value==j[k])ch[x].selected=true;}}
         }
-      }
-      var as=document.getElementById('access_status');
-      if(as){
-        as.textContent='Web password: '+(j.web_password_set?'set (login on)':'not set (login off)')+' \u00b7 API key: '+(j.web_apikey_set?'set':'not set');
-        as.style.color=j.web_password_set?'':'var(--red)';
       }
       checkStoredHostname();
       if(typeof updateGPIORowVisibility==='function')updateGPIORowVisibility();
@@ -2802,7 +2799,8 @@ static const char webBodySettingsSaveMessage[] FLASHPROG = R"====(
 )====";
 
 // ─────────────────────────────────────────────────────────────────────────────
-// WEB LOGIN (login page, the access page /security of the System tab of the settings, new API key)
+// WEB LOGIN (login page; the block Web login / HTTPS of the System tab of the settings,
+// sent by handleSettings() in front of the settings form; new API key)
 // ─────────────────────────────────────────────────────────────────────────────
 static const char webBodyLogin1[] FLASHPROG = R"====(
 </head>
@@ -2813,7 +2811,7 @@ static const char webBodyLogin1[] FLASHPROG = R"====(
 
 static const char webBodyLoginNoPassword[] FLASHPROG = R"====(
   <p><strong>No web password is set</strong>, so there is nothing to log in to: every device in your network can use this HeishaMon.
-  Whoever sets the first web password owns the login. <a href='/security'>Set a web password</a> (Settings &rarr; System &rarr; Access &amp; security) &middot; <a href='/'>Home</a></p>
+  Whoever sets the first web password owns the login. <a href='/settings#system'>Set a web password</a> (Settings &rarr; System) &middot; <a href='/'>Home</a></p>
 </div>
 )====";
 
@@ -2826,25 +2824,18 @@ static const char webBodyLoginForm[] FLASHPROG = R"====(
 </div>
 )====";
 
+// the block of the System tab: not inside the settings form, each form posts to /security or /https
 static const char webBodySecurityOpen[] FLASHPROG = R"====(
-<div class='main-content' style='max-width:780px;margin:0 auto'>
-  <nav class='tabnav' id='settings_tabs' style='padding:0 0 14px;background:none'>
-    <button type='button' onclick="location.href='/settings#basic'">Basic</button>
-    <button type='button' onclick="location.href='/settings#heatpump'">Heat pump</button>
-    <button type='button' onclick="location.href='/settings#io'">Sensors &amp; GPIO</button>
-    <button type='button' onclick="location.href='/settings#advanced'">Advanced</button>
-    <button type='button' class='active' onclick="location.href='/settings#system'">System</button>
-  </nav>
+  <div class='tab-block' data-tab='system' id='security_settings'>
 )====";
 
-static const char webBodySecurityBack[] FLASHPROG = R"====(
-<p style='margin:0 0 12px'><a href='/settings#system'>&larr; Back to System</a></p>
-<h2 id='weblogin' style='font-size:18px;font-weight:500;margin:0 0 12px'>Access &amp; security: Web login</h2>
+static const char webBodySecurityHead[] FLASHPROG = R"====(
+<h2 id='weblogin' style='font-size:18px;font-weight:500;margin:0 0 12px'>Web login <a href='https://github.com/heishamon/HeishaMon#web-login-optional' target='_blank' rel='noopener' style='font-size:12px;font-weight:400'>Details</a></h2>
 )====";
 
 static const char webBodySecurityFirst[] FLASHPROG = R"====(
 <div class='firmware-warning' style='margin-bottom:16px'>
-  <strong>No web password is set.</strong> Every device in your network can use this HeishaMon, and the <strong>first</strong> one to set a web password owns the login: set it now.
+  <strong>No web password is set:</strong> anyone in your network can use this HeishaMon, and whoever sets the first password owns the login.
 </div>
 <div class='panel' style='margin-bottom:16px'>
 <div class='panel-header'><h3>Set the web password (switches the login on)</h3></div>
@@ -2864,7 +2855,7 @@ static const char webBodySecurityChange[] FLASHPROG = R"====(
   <div class='setting-row'><label class='setting-label'>Current web password</label><input type='password' name='current' maxlength='64' class='setting-input' autocomplete='current-password' required></div>
   <div class='setting-row'><label class='setting-label'>New web password</label><input type='password' name='password' minlength='8' maxlength='64' class='setting-input' autocomplete='new-password' required></div>
   <div class='setting-row'><label class='setting-label'>Repeat</label><input type='password' name='repeat' minlength='8' maxlength='64' class='setting-input' autocomplete='new-password' required></div>
-  <div class='setting-row'><label class='setting-label'>Keep the API key</label><div class='checkbox-wrap'><input type='checkbox' name='keep_apikey' value='1'></div><div class='setting-desc'>Without the tick the API key is deleted.</div></div>
+  <div class='setting-row'><label class='setting-label'>Keep the API key</label><div class='checkbox-wrap'><input type='checkbox' name='keep_apikey' value='1'></div><div class='setting-desc'>Otherwise the API key is deleted and Home Assistant needs a new one.</div></div>
   <div class='setting-row'><button type='submit' class='btn btn-primary'>Change password</button><span class='setting-hint'>All browsers are logged out.</span></div>
 </form></div>
 <div class='panel' style='margin-bottom:16px'>
@@ -2880,7 +2871,7 @@ static const char webBodySecurityApiKey1[] FLASHPROG = R"====(
 <div class='panel' style='margin-bottom:16px'>
 <div class='panel-header'><h3>API key</h3></div>
 <div class='settings-grid'>
-  <div class='setting-row'><span class='setting-hint' style='margin-left:0'>For Home Assistant and scripts, sent as <code>Authorization: Bearer &lt;key&gt;</code>; shown only once.</span></div>
+  <div class='setting-row'><span class='setting-hint' style='margin-left:0'>For Home Assistant and scripts while the login is on; it is shown only once.</span></div>
   <div class='setting-row'><label class='setting-label'>API key</label><span>)====";
 
 static const char webBodySecurityApiKey2[] FLASHPROG = R"====(</span></div>
@@ -2895,21 +2886,72 @@ static const char webBodySecurityApiKey2[] FLASHPROG = R"====(</span></div>
 <div class='panel-header'><h3>Host names</h3></div>
 <form method='POST' action='/security' class='settings-grid'>
   <input type='hidden' name='action' value='hosts'>
-  <div class='setting-row'><span class='setting-hint' style='margin-left:0'>Names this device answers to (Host header). Allowed now: )====";
+  <div class='setting-row'><label class='setting-label'>Allowed now</label><span style='overflow-wrap:anywhere'>)====";
 
-static const char webBodySecurityApiKey3[] FLASHPROG = R"====(; add a reverse proxy or router DNS name here.</span></div>
+static const char webBodySecurityApiKey3[] FLASHPROG = R"====(</span></div>
   <div class='setting-row'><label class='setting-label'>Extra host names</label><input type='text' name='hosts' maxlength='95' class='setting-input' placeholder='heishamon.fritz.box, heatpump.example.com' value=')====";
 
-static const char webBodySecurityEnd[] FLASHPROG = R"====('></div>
+static const char webBodySecurityEnd[] FLASHPROG = R"====('><div class='setting-desc'>Other names this device is reached by, for example a reverse proxy or a DNS name of your router.</div></div>
   <div class='setting-row'><label class='setting-label'>Current web password</label><input type='password' name='current' maxlength='64' class='setting-input' autocomplete='current-password' placeholder='(needed while the login is on)'></div>
   <div class='setting-row'><button type='submit' class='btn btn-primary'>Save host names</button></div>
 </form></div>
-<p style='font-size:12px;color:var(--text-muted)'>Forgot the web password? Only a factory reset at the device helps (boot button for more than 10 seconds).</p>
+<p style='font-size:12px;color:var(--text-muted)'>Forgot the web password? Only a factory reset helps: hold the boot button for more than 10 seconds.</p>
+)====";
+
+// the HTTPS section of the System tab (GET /https leads to /settings#system)
+static const char webBodyHttpsHead[] FLASHPROG = R"====(
+<h2 id='https' style='font-size:18px;font-weight:500;margin:24px 0 12px'>HTTPS <a href='https://github.com/heishamon/HeishaMon#https-large-board-only' target='_blank' rel='noopener' style='font-size:12px;font-weight:400'>Details</a></h2>
 )====";
 
 static const char webBodySecurityClose[] FLASHPROG = R"====(
-<p><a href='/settings#system'>&larr; Back to System</a></p>
-</div>
+  </div>
+)====";
+
+static const char webBodyHttpsNone[] FLASHPROG = R"====(
+<p style='margin:0 0 16px;font-size:13px;color:var(--text-muted)'>No HTTPS on this board: it has too little RAM (only on the large board, ESP32-S3).</p>
+)====";
+
+static const char webBodyHttpsForm1[] FLASHPROG = R"====(
+<div class='panel' style='margin-bottom:16px'>
+<div class='panel-header'><h3>HTTPS (port 443)</h3></div>
+<form method='POST' action='/https' class='settings-grid'>
+  <input type='hidden' name='action' value='settings'>
+  <div class='setting-row'><span class='setting-hint' style='margin-left:0'>Status: )====";
+
+static const char webBodyHttpsForm2[] FLASHPROG = R"====(</span></div>
+  <div class='setting-row'><label class='setting-label'>HTTPS</label><div class='checkbox-wrap'><input type='checkbox' name='https' value='enabled' )====";
+
+static const char webBodyHttpsForm3[] FLASHPROG = R"====(></div><div class='setting-desc'>Creates its own certificate on first start. Your browser warns once &mdash; compare the fingerprint below.</div></div>
+  <div class='setting-row'><label class='setting-label'>Plain HTTP (port 80)</label><select name='http_mode' class='setting-input'>)====";
+
+static const char webBodyHttpsForm4[] FLASHPROG = R"====(</select><div class='setting-desc'>Redirect: browsers go to HTTPS, the API for Home Assistant stays on HTTP. Off: HTTPS only.</div></div>
+  <div class='setting-row'><button type='submit' class='btn btn-primary'>Save</button></div>
+</form></div>
+<div class='panel' style='margin-bottom:16px'>
+<div class='panel-header'><h3>Certificate</h3></div>
+<div class='settings-grid'>
+)====";
+
+static const char webBodyHttpsCert[] FLASHPROG = R"====(
+  <div class='setting-row'>
+    <form method='POST' action='/https' style='display:inline' onsubmit="return confirm('Make a new certificate? Browsers warn once more.');"><input type='hidden' name='action' value='regenerate'><button type='submit' class='btn btn-ghost'>Make a new certificate</button></form>
+    <span class='setting-hint'>After the hostname or IP changed.</span>
+  </div>
+</div></div>
+<div class='panel' style='margin-bottom:16px'>
+<div class='panel-header'><h3>Own certificate</h3></div>
+<form method='POST' action='/https' enctype='multipart/form-data' class='settings-grid'>
+  <input type='hidden' name='action' value='upload'>
+  <div class='setting-row'><span class='setting-hint' style='margin-left:0'>PEM files; only EC P-256 or RSA 2048 keys, without a password.</span></div>
+  <div class='setting-row'><label class='setting-label'>Certificate (PEM)</label><input type='file' name='cert' accept='.pem,.crt,.cer' class='setting-input' required></div>
+  <div class='setting-row'><label class='setting-label'>Private key (PEM)</label><input type='file' name='key' accept='.pem,.key' class='setting-input' required></div>
+  <div class='setting-row'><button type='submit' class='btn btn-primary'>Upload and use</button></div>
+</form></div>
+<div class='panel' style='margin-bottom:16px'>
+<div class='panel-header'><h3>Measurements</h3></div>
+<div class='settings-grid'><div class='setting-row'><span class='setting-hint' style='margin-left:0'>)====";
+
+static const char webBodyHttpsEnd[] FLASHPROG = R"====(</span></div></div></div>
 )====";
 
 static const char webBodyApiKey1[] FLASHPROG = R"====(
@@ -2921,7 +2963,7 @@ static const char webBodyApiKey1[] FLASHPROG = R"====(
 static const char webBodyApiKey2[] FLASHPROG = R"====(</code></p>
   <p style='font-size:13px'>Send it with every request as the header <code>Authorization: Bearer &lt;key&gt;</code>, for example<br>
   <code>curl -H 'Authorization: Bearer &lt;key&gt;' http://heishamon.local/json</code></p>
-  <p><a href='/security'>Back</a></p>
+  <p><a href='/settings#system'>Back</a></p>
 </div>
 )====";
 

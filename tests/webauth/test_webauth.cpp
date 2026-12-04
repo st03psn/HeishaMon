@@ -194,12 +194,13 @@ static WiFiClient idle_client = { s_write, s_write_P, s_available, f_connected, 
 static const char *DEVICE_HOSTS = "192.168.1.5,192.168.4.1,heishamon,heishamon.local";  // as webauth_device_hosts() builds it
 static uint32_t client_ip = 0x0501a8c0;
 static std::string events;
+static uint8_t env_https_on = 0, env_http_mode = WEBAUTH_HTTP_ON, env_hotspot = 0, conn_tls = 0;  // HTTPS (ESP32)
 
 static int8_t callback(struct webserver_t *client, void *data) {
   bool other = (client != &clients[0].data);
   switch(client->step) {
     case WEBSERVER_CLIENT_REQUEST: {
-      webauth_env_t env = { client_ip, DEVICE_HOSTS };
+      webauth_env_t env = { client_ip, DEVICE_HOSTS, env_https_on, env_http_mode, env_hotspot };
       int8_t d = webauth_request(client, (struct webserver_request_t *)data, &env);
       char tmp[48];
       snprintf(tmp, sizeof(tmp), "%s r=%d;", d == WEBSERVER_ACCEPT ? "ACCEPT" : d == WEBSERVER_REJECT ? "REJECT" : "CLOSE-REQ", client->route);
@@ -290,6 +291,7 @@ static result_t run(const std::vector<std::string> &p) {
   webserver_reset_client(c);
   c->client = &fake;
   c->callback = callback;
+  c->tls = conn_tls;
   c->step = WEBSERVER_CLIENT_CONNECTING;
   c->lastseen = millis();
   int idle = 0;
@@ -691,7 +693,7 @@ static void test_routes() {
     { "GET", "/logout", 6 }, { "GET", "/security", 7 }, { "POST", "/security", 8 }, { "POST", "/savesettings", 110 },
     { "POST", "/saverules", 170 }, { "POST", "/cacert", 165 }, { "POST", "/firmware", 150 }, { "GET", "/settings", 120 },
     { "GET", "/getsettings", 130 }, { "GET", "/firmware", 140 }, { "GET", "/rules", 160 }, { "GET", "/cacert", 166 },
-    { "GET", "/scandallas", 180 }, { "GET", "/nothing", 0 }, { "GET", "/savesettings", 0 }, { "GET", "/JSON", 0 },
+    { "GET", "/scandallas", 180 }, { "GET", "/https", 175 }, { "POST", "/https", 176 }, { "GET", "/nothing", 0 }, { "GET", "/savesettings", 0 }, { "GET", "/JSON", 0 },
     { "POST", "/settings", -1 }, { "POST", "/nothing", -1 }, { "POST", "/rules", -1 },
   };
   for(auto &x : m) {
@@ -717,10 +719,11 @@ static void test_routes() {
       pub.insert(webauth_routes[i].route);
     }
   }
-  CHECK(pub == std::set<int>({ 0, 4, 5, 80, 81, WEBAUTH_ROUTE_TO_LOGIN, WEBAUTH_ROUTE_UNAUTHORIZED, WEBAUTH_ROUTE_FORBIDDEN, WEBAUTH_ROUTE_TOO_MANY, WEBAUTH_ROUTE_BAD_HOST }),
+  CHECK(pub == std::set<int>({ 0, 4, 5, 80, 81, WEBAUTH_ROUTE_TO_LOGIN, WEBAUTH_ROUTE_UNAUTHORIZED, WEBAUTH_ROUTE_FORBIDDEN, WEBAUTH_ROUTE_TOO_MANY, WEBAUTH_ROUTE_BAD_HOST,
+                              WEBAUTH_ROUTE_TO_HTTPS, WEBAUTH_ROUTE_HTTP_OFF }),
         "public routes changed");
   // state changing: every POST route and the GET routes that change something
-  int state[] = { 2, 3, 6, 8, 30, 60, 90, 100, 110, 111, 112, 113, 150, 165, 170, 180, 190, 191, 195 };
+  int state[] = { 2, 3, 6, 8, 30, 60, 90, 100, 110, 111, 112, 113, 150, 165, 170, 176, 180, 190, 191, 195 };
   for(int r : state) {
     CHECK(webauth_route_flags(r) & WEBAUTH_STATE, "route %d not state changing", r);
   }
@@ -767,11 +770,11 @@ static void test_login_off() {
   CHECK(r.status == 403 && r.websocket == 0, "%s", r.events.c_str());
   r = run(get("/ws", WS + origin()));
   CHECK(r.websocket == 1, "%s", r.events.c_str());
-  // the login page says there is no password; a login goes to /security
+  // the login page says there is no password; a login goes to the System tab of the settings
   r = run(get("/login"));
   CHECK(r.status == 200 && contains(r.events, "ACCEPT r=4;"), "%s", r.events.c_str());
   r = run(post("/login", "password=x", origin()));
-  CHECK(r.status == 302 && r.header("Location") == "/security" && r.cookie().empty(), "%s", r.output.c_str());
+  CHECK(r.status == 302 && r.header("Location") == "/settings#system" && r.cookie().empty(), "%s", r.output.c_str());
   r = run(get("/logout"));
   CHECK(r.status == 302 && r.header("Location") == "/login?m=13", "%s", r.output.c_str());
 }
@@ -796,13 +799,13 @@ static void test_first_password() {
   }
   fresh(false);
   result_t r = run(post("/security", "action=password&password=abcdefgh&repeat=abcdefgx", origin()));
-  CHECK(r.header("Location") == "/security?m=6" && !webauth_login_on(), "mismatch: %s", r.output.c_str());
+  CHECK(r.header("Location") == "/settings?m=6#system" && !webauth_login_on(), "mismatch: %s", r.output.c_str());
   r = run(post("/security", "action=password&password=abc&repeat=abc", origin()));
-  CHECK(r.header("Location") == "/security?m=7" && !webauth_login_on(), "short: %s", r.output.c_str());
+  CHECK(r.header("Location") == "/settings?m=7#system" && !webauth_login_on(), "short: %s", r.output.c_str());
 
   // the owner sets it: split anywhere, the same answer, with the session cookie
   r = run_split("first password", post("/security", PASSWORD_FORM, origin()), []() { fresh(false); });
-  CHECK(r.status == 302 && r.header("Location") == "/security?m=5" && webauth_login_on(), "%s", r.output.c_str());
+  CHECK(r.status == 302 && r.header("Location") == "/settings?m=5#system" && webauth_login_on(), "%s", r.output.c_str());
   std::string c = r.header("Set-Cookie");
   CHECK(r.cookie().size() == 32 && c == std::string(WEBAUTH_COOKIE_NAME) + "=" + r.cookie() + "; Path=/; HttpOnly; SameSite=Strict", "%s", c.c_str());
   CHECK(r.header("Cache-Control") == "no-store", "%s", r.output.c_str());
@@ -851,6 +854,11 @@ static void test_login_on() {
   CHECK(r.status == 401 && !contains(r.events, "ACCEPT"), "reboot: %s", r.events.c_str());
   r = run(get("/getsettings"));
   CHECK(r.status == 401, "%s", r.events.c_str());
+  // the settings page carries the forms Web login / HTTPS (password and API key state, results ?m=<n>): login only
+  r = run(get("/settings?m=5"));
+  CHECK(r.status == 302 && r.header("Location") == "/login" && !contains(r.events, "ACCEPT") && !contains(r.events, "ARG"), "%s", r.output.c_str());
+  r = run(get("/security"));
+  CHECK(r.status == 302 && r.header("Location") == "/login" && !contains(r.events, "ACCEPT"), "%s", r.output.c_str());
   r = run(get("/login"));
   CHECK(r.status == 200 && contains(r.events, "ACCEPT r=4;"), "login page is public");
   r = run(get("/nothing"));
@@ -879,6 +887,8 @@ static void test_login_on() {
 
   r = run(get("/", cookie_hdr(tok)));
   CHECK(r.status == 200 && contains(r.events, "ACCEPT r=1;"), "%s", r.events.c_str());
+  r = run(get("/settings?m=5", cookie_hdr(tok)));
+  CHECK(r.status == 200 && contains(r.events, "ACCEPT r=120;ARG m;"), "settings with a login: %s", r.events.c_str());
   r = run(get("/json", cookie_hdr(tok)));
   CHECK(r.status == 200, "%s", r.events.c_str());
   r = run(get("/", "Cookie: theme=dark; " + std::string(WEBAUTH_COOKIE_NAME) + "=" + tok + "; lang=en\r\n"));
@@ -1041,7 +1051,7 @@ static void test_api_key() {
   std::string key2 = key_of(run(post("/security", "action=apikey&current=correct+horse+battery", cookie_hdr(tok) + origin())));
   CHECK(key2 != key && run(get("/json", bearer(key))).status == 401 && run(get("/json", bearer(key2))).status == 200, "regenerate");
   r = run(post("/security", "action=apikey_delete&current=correct+horse+battery", cookie_hdr(tok) + origin()));
-  CHECK(r.header("Location") == "/security?m=10" && run(get("/json", bearer(key2))).status == 401, "delete");
+  CHECK(r.header("Location") == "/settings?m=10#system" && run(get("/json", bearer(key2))).status == 401, "delete");
   // the key itself is never in the stored record
   CHECK(!contains(std::string((const char *)&webauth_store, sizeof(webauth_store)), key2), "stored");
 }
@@ -1051,7 +1061,7 @@ static void test_findings() {
   // nobody can make an API key while there is no password (it would outlive the first password)
   fresh(false);
   result_t r = run(post("/security", "action=apikey", origin()));
-  CHECK(r.header("Location") == "/security?m=4" && !webauth_store.apikey_set && !contains(r.body(), "KEY "), "%s", r.output.c_str());
+  CHECK(r.header("Location") == "/settings?m=4#system" && !webauth_store.apikey_set && !contains(r.body(), "KEY "), "%s", r.output.c_str());
   run(post("/security", PASSWORD_FORM, origin()));
   CHECK(webauth_login_on() && !webauth_store.apikey_set, "no key after the first password");
 
@@ -1110,9 +1120,9 @@ static void test_security_forms() {
   std::string tok = login();
   // password change needs the current password
   result_t r = run(post("/security", "action=password&current=wrong&password=new+password+1&repeat=new+password+1", cookie_hdr(tok) + origin()));
-  CHECK(r.header("Location") == "/security?m=2" && webauth_check_password(PASSWORD.c_str()), "%s", r.output.c_str());
+  CHECK(r.header("Location") == "/settings?m=2#system" && webauth_check_password(PASSWORD.c_str()), "%s", r.output.c_str());
   r = run(post("/security", "action=password&password=new+password+1&repeat=new+password+1", cookie_hdr(tok) + origin()));
-  CHECK(r.header("Location") == "/security?m=2" && webauth_check_password(PASSWORD.c_str()), "no current: %s", r.output.c_str());
+  CHECK(r.header("Location") == "/settings?m=2#system" && webauth_check_password(PASSWORD.c_str()), "no current: %s", r.output.c_str());
   r = run(post("/security", "action=password&current=correct+horse+battery&password=new+password+1&repeat=new+password+1", cookie_hdr(tok)));
   CHECK(r.status == 403, "CSRF: %s", r.output.c_str());
   r = run_split("change", post("/security", "action=password&current=correct+horse+battery&password=new+password+1&repeat=new+password+1",
@@ -1121,7 +1131,7 @@ static void test_security_forms() {
                   fresh(true);
                   tok = login();
                 });
-  CHECK(r.header("Location") == "/security?m=5" && webauth_check_password("new password 1") && r.cookie().size() == 32, "%s", r.output.c_str());
+  CHECK(r.header("Location") == "/settings?m=5#system" && webauth_check_password("new password 1") && r.cookie().size() == 32, "%s", r.output.c_str());
   CHECK(run(get("/", cookie_hdr(tok))).status == 302, "old session ended");
   CHECK(run(get("/", cookie_hdr(r.cookie()))).status == 200, "new session");
   CHECK(run(post("/login", "password=correct+horse+battery", origin())).cookie().empty(), "old password");
@@ -1130,21 +1140,21 @@ static void test_security_forms() {
   // extra host names
   tok = r.cookie();
   r = run(post("/security", "action=hosts&hosts=proxy.example.com&current=new+password+1", cookie_hdr(tok) + origin()));
-  CHECK(r.header("Location") == "/security?m=11", "%s", r.output.c_str());
+  CHECK(r.header("Location") == "/settings?m=11#system", "%s", r.output.c_str());
   CHECK(run(get("/login", "", "proxy.example.com")).status == 200, "proxy name");
   r = run(post("/security", "action=hosts&hosts=%3Cscript%3E&current=new+password+1", cookie_hdr(tok) + origin()));
-  CHECK(r.header("Location") == "/security?m=12", "%s", r.output.c_str());
+  CHECK(r.header("Location") == "/settings?m=12#system", "%s", r.output.c_str());
   // an overlong field is not cut and used
   r = run(post("/security", "action=password&current=" + std::string(100, 'a') + "&password=new+password+1&repeat=new+password+1", cookie_hdr(tok) + origin()));
-  CHECK(r.header("Location") == "/security?m=7", "%s", r.output.c_str());
+  CHECK(r.header("Location") == "/settings?m=7#system", "%s", r.output.c_str());
   r = run(post("/security", "action=nothing", cookie_hdr(tok) + origin()));
-  CHECK(r.header("Location") == "/security?m=12", "%s", r.output.c_str());
+  CHECK(r.header("Location") == "/settings?m=12#system", "%s", r.output.c_str());
 
   // switching the login off needs the current password, then everything is open as before
   r = run(post("/security", "action=remove&current=wrong", cookie_hdr(tok) + origin()));
-  CHECK(r.header("Location") == "/security?m=2" && webauth_login_on(), "%s", r.output.c_str());
+  CHECK(r.header("Location") == "/settings?m=2#system" && webauth_login_on(), "%s", r.output.c_str());
   r = run(post("/security", "action=remove&current=new+password+1", cookie_hdr(tok) + origin()));
-  CHECK(r.header("Location") == "/security?m=8" && !webauth_login_on() && contains(r.header("Set-Cookie"), "Max-Age=0"), "%s", r.output.c_str());
+  CHECK(r.header("Location") == "/settings?m=8#system" && !webauth_login_on() && contains(r.header("Set-Cookie"), "Max-Age=0"), "%s", r.output.c_str());
   CHECK(run(get("/")).status == 200, "open again");
 
   // the query message of the pages
@@ -1178,7 +1188,7 @@ static void test_login_lockout() {
   std::string tok = login();
   for(int i = 0; i < WEBAUTH_LOCK_FREE; i++) {
     r = run(post("/security", "action=remove&current=guess", cookie_hdr(tok) + origin()));
-    CHECK(r.header("Location") == "/security?m=2", "%s", r.output.c_str());
+    CHECK(r.header("Location") == "/settings?m=2#system", "%s", r.output.c_str());
   }
   r = run(post("/security", "action=remove&current=correct+horse+battery", cookie_hdr(tok) + origin()));
   CHECK(r.status == 429 && webauth_login_on(), "%s", r.output.c_str());
@@ -1285,29 +1295,29 @@ static void test_r5_current_password() {
   fresh(true);
   std::string tok = login();
   result_t r = run(post("/security", "action=apikey", cookie_hdr(tok) + origin()));
-  CHECK(r.header("Location") == "/security?m=2" && !webauth_store.apikey_set, "apikey with the session only: %s", r.output.c_str());
+  CHECK(r.header("Location") == "/settings?m=2#system" && !webauth_store.apikey_set, "apikey with the session only: %s", r.output.c_str());
   r = run(post("/security", "action=hosts&hosts=evil.com", cookie_hdr(tok) + origin()));
-  CHECK(r.header("Location") == "/security?m=2" && webauth_store.hosts[0] == 0, "hosts with the session only");
+  CHECK(r.header("Location") == "/settings?m=2#system" && webauth_store.hosts[0] == 0, "hosts with the session only");
   auth_now += WEBAUTH_LOCK_MAX_MS;  // each wrong current password counts
   r = run(post("/security", "action=hosts&hosts=evil.com&current=wrong", cookie_hdr(tok) + origin()));
-  CHECK(r.header("Location") == "/security?m=2" && webauth_store.hosts[0] == 0, "hosts with a wrong password");
+  CHECK(r.header("Location") == "/settings?m=2#system" && webauth_store.hosts[0] == 0, "hosts with a wrong password");
   auth_now += WEBAUTH_LOCK_MAX_MS;  // each wrong current password counts
   std::string key = apikey_of_owner(tok);
   r = run(post("/security", "action=apikey_delete", cookie_hdr(tok) + origin()));
-  CHECK(r.header("Location") == "/security?m=2" && webauth_store.apikey_set, "delete with the session only");
+  CHECK(r.header("Location") == "/settings?m=2#system" && webauth_store.apikey_set, "delete with the session only");
   auth_now += WEBAUTH_LOCK_MAX_MS;  // each wrong current password counts
   r = run(post("/security", "action=password&password=zzzzzzzz&repeat=zzzzzzzz", cookie_hdr(tok) + origin()));
-  CHECK(r.header("Location") == "/security?m=2", "change without current");
+  CHECK(r.header("Location") == "/settings?m=2#system", "change without current");
   auth_now += WEBAUTH_LOCK_MAX_MS;  // each wrong current password counts
   // a password change revokes the key by default
   r = run(post("/security", "action=password&current=correct+horse+battery&password=newpass12&repeat=newpass12", cookie_hdr(tok) + origin()));
-  CHECK(r.header("Location") == "/security?m=5" && !webauth_store.apikey_set, "key revoked");
+  CHECK(r.header("Location") == "/settings?m=5#system" && !webauth_store.apikey_set, "key revoked");
   CHECK(run(get("/getsettings", bearer(key))).status == 401, "old key after the change");
   // unless asked to keep it
   tok = r.cookie();
   key = apikey_of_owner(tok, "newpass12");
   r = run(post("/security", "action=password&current=newpass12&password=newpass13&repeat=newpass13&keep_apikey=1", cookie_hdr(tok) + origin()));
-  CHECK(r.header("Location") == "/security?m=5" && run(get("/getsettings", bearer(key))).status == 200, "kept");
+  CHECK(r.header("Location") == "/settings?m=5#system" && run(get("/getsettings", bearer(key))).status == 200, "kept");
   // the old sessions end with every change
   CHECK(run(get("/json", cookie_hdr(tok))).status == 401, "old session");
 }
@@ -1327,9 +1337,9 @@ static void test_r6_lockout() {
   CHECK(run(get("/json", cookie_hdr(tok))).status == 200, "session during the flood");
   CHECK(run(get("/json", bearer(key))).status == 200, "key during the flood");
   result_t r = run(post("/security", "action=hosts&hosts=heishamon.lan&current=correct+horse+battery", cookie_hdr(tok) + origin()));
-  CHECK(r.header("Location") == "/security?m=11", "hosts change during the flood: %s", r.output.c_str());
+  CHECK(r.header("Location") == "/settings?m=11#system", "hosts change during the flood: %s", r.output.c_str());
   r = run(post("/security", "action=password&current=correct+horse+battery&password=newpass12&repeat=newpass12&keep_apikey=1", cookie_hdr(tok) + origin()));
-  CHECK(r.header("Location") == "/security?m=5", "password change during the flood: %s", r.output.c_str());
+  CHECK(r.header("Location") == "/settings?m=5#system", "password change during the flood: %s", r.output.c_str());
 
   // one address alone: few password checks in 10 minutes
   fresh(true);
@@ -1444,10 +1454,10 @@ static void test_r8_persistence() {
   std::string tok = login();
   save_fails = true;
   r = run(post("/security", "action=hosts&hosts=heishamon.lan&current=correct+horse+battery", cookie_hdr(tok) + origin()));
-  CHECK(r.header("Location") == "/security?m=14" && !webauth_last_save_ok(), "%s", r.output.c_str());
+  CHECK(r.header("Location") == "/settings?m=14#system" && !webauth_last_save_ok(), "%s", r.output.c_str());
   save_fails = false;
   r = run(post("/security", "action=hosts&hosts=heishamon.lan&current=correct+horse+battery", cookie_hdr(tok) + origin()));
-  CHECK(r.header("Location") == "/security?m=11" && webauth_last_save_ok(), "%s", r.output.c_str());
+  CHECK(r.header("Location") == "/settings?m=11#system" && webauth_last_save_ok(), "%s", r.output.c_str());
 }
 
 // 9. expired sessions are swept, so a wrapped clock cannot revive them
@@ -1530,7 +1540,7 @@ static void test_r11_bad_host_page() {
   fresh(false);
   result_t r = run(get("/reboot", "", "heishamon.fritz.box"));
   CHECK(r.status == 403 && r.header("Content-Type") == "text/html", "%s", r.output.c_str());
-  CHECK(contains(r.body(), "heishamon.fritz.box") && contains(r.body(), "http://192.168.1.5/security") && contains(r.body(), "Host names"),
+  CHECK(contains(r.body(), "heishamon.fritz.box") && contains(r.body(), "<a href='http://192.168.1.5/settings#system'>") && contains(r.body(), "Host names"),
         "%s", r.body().c_str());
   fresh(true);
   r = run(get("/login", "", "evil<script>x"));
@@ -1675,7 +1685,7 @@ static void test_n3_keep_apikey() {
     result_t r = run(post("/security", "action=password&current=correct+horse+battery&password=newpass12&repeat=newpass12&keep_apikey=" +
                                            std::string(v[0]), cookie_hdr(tok) + origin()));
     bool kept = run(get("/json", bearer(key))).status == 200;
-    CHECK(r.header("Location") == "/security?m=5" && kept == (strcmp(v[1], "kept") == 0), "keep_apikey=%s: %s", v[0], kept ? "kept" : "revoked");
+    CHECK(r.header("Location") == "/settings?m=5#system" && kept == (strcmp(v[1], "kept") == 0), "keep_apikey=%s: %s", v[0], kept ? "kept" : "revoked");
   }
 }
 
@@ -1927,6 +1937,176 @@ static void test_failed_filter_forgets() {
   client_ip = 0x0501a8c0;
 }
 
+/*
+ * HTTPS (ESP32): plain HTTP while HTTPS runs (redirect of the pages, the API stays, or off), the
+ * setup hotspot, the Origin scheme over TLS and the Secure cookie.
+ */
+static void https_env(uint8_t on, uint8_t mode, uint8_t hotspot, uint8_t tls) {
+  env_https_on = on;
+  env_http_mode = mode;
+  env_hotspot = hotspot;
+  conn_tls = tls;
+}
+
+static void test_https() {
+  CHECK(webauth_http_mode(0) == WEBAUTH_HTTP_ON && webauth_http_mode(1) == WEBAUTH_HTTP_REDIRECT && webauth_http_mode(2) == WEBAUTH_HTTP_OFF, "modes");
+  CHECK(webauth_http_mode(-1) == WEBAUTH_HTTP_ON && webauth_http_mode(3) == WEBAUTH_HTTP_ON && webauth_http_mode(258) == WEBAUTH_HTTP_ON, "unknown mode");
+
+  fresh(false);
+  // HTTPS switched on but not running (no certificate, no network): HTTP stays as it was, whatever the mode
+  https_env(0, WEBAUTH_HTTP_OFF, 0, 0);
+  result_t r = run(get("/settings"));
+  CHECK(r.status == 200 && contains(r.events, "ACCEPT r=120;"), "%s", r.events.c_str());
+  r = run(get("/json"));
+  CHECK(contains(r.events, "ACCEPT r=20;"), "%s", r.events.c_str());
+
+  // running, HTTP on: no change
+  https_env(1, WEBAUTH_HTTP_ON, 0, 0);
+  r = run(get("/settings"));
+  CHECK(contains(r.events, "ACCEPT r=120;"), "%s", r.events.c_str());
+  r = run(post("/login", "password=x", origin()));
+  CHECK(!contains(r.events, "r=226"), "%s", r.events.c_str());
+
+  // redirect: the pages of a browser go to the same page over HTTPS, nothing of them runs
+  https_env(1, WEBAUTH_HTTP_REDIRECT, 0, 0);
+  r = run(get("/settings"));
+  CHECK(r.status == 302 && r.header("Location") == "https://192.168.1.5/settings" && contains(r.events, "REJECT r=225;") && !contains(r.events, "ACCEPT"),
+        "%s %s", r.events.c_str(), r.output.c_str());
+  r = run(get("/settings?tab=1", "", "HeishaMon.local:80"));
+  CHECK(r.header("Location") == "https://HeishaMon.local/settings?tab=1", "%s", r.output.c_str());
+  r = run(get("/togglelog"));  // a page that changes something: not run over HTTP
+  CHECK(r.status == 302 && !contains(r.events, "ACCEPT"), "%s", r.events.c_str());
+  // never to a name this device does not know (open redirect)
+  r = run(get("/settings", "", "evil.com"));
+  CHECK(r.status == 302 && r.header("Location") == "https://192.168.1.5/settings", "%s", r.output.c_str());
+  r = run(get("/settings", "", ""));
+  CHECK(r.header("Location") == "https://192.168.1.5/settings", "%s", r.output.c_str());
+  // a long query is dropped, the header stays within its buffer
+  r = run(get("/settings?" + std::string(400, 'q')));
+  CHECK(r.header("Location") == "https://192.168.1.5/settings", "%s", r.header("Location").c_str());
+  // the API stays on HTTP (Home Assistant: /json, /command, /reboot, /firmware)
+  r = run(get("/json"));
+  CHECK(contains(r.events, "ACCEPT r=20;"), "%s", r.events.c_str());
+  r = run(get("/reboot"));
+  CHECK(contains(r.events, "ACCEPT r=30;"), "%s", r.events.c_str());
+  r = run(post("/command", "SetHeatpump=1", origin()));
+  CHECK(contains(r.events, "ACCEPT r=100;"), "%s", r.events.c_str());
+  r = run(multipart_fw(100, ""));
+  CHECK(contains(r.events, "ACCEPT r=150;"), "%s", r.events.c_str());
+  r = run(get("/", "Authorization: Bearer 0123\r\n"));  // a script that reads the page with a key
+  CHECK(contains(r.events, "ACCEPT r=1;"), "%s", r.events.c_str());
+  // the forms of the browser and the live log only over HTTPS (password, session cookie, log in clear)
+  for(const char *path : { "/login", "/security", "/https", "/savesettings", "/cacert" }) {
+    r = run(post(path, "password=x", origin()));
+    CHECK(r.status == 403 && contains(r.events, "REJECT r=226;"), "%s: %s", path, r.events.c_str());
+  }
+  // settings and the CA certificate stay possible over HTTP with the API key (scripts)
+  r = run(post("/savesettings", "a=1", bearer("0123")));
+  CHECK(contains(r.events, "ACCEPT r=110;"), "%s", r.events.c_str());
+  r = run(post("/login", "password=x", bearer("0123") + origin()));
+  CHECK(contains(r.events, "r=226"), "the login form never over HTTP: %s", r.events.c_str());
+  r = run(get("/ws", WS + origin()));
+  CHECK(r.status == 403 && !r.websocket && contains(r.events, "r=226"), "%s", r.events.c_str());
+  // the captive portal checks and the setup hotspot stay on HTTP
+  r = run(get("/generate_204", "", "connectivitycheck.gstatic.com"));
+  CHECK(contains(r.events, "ACCEPT r=80;"), "%s", r.events.c_str());
+  https_env(1, WEBAUTH_HTTP_REDIRECT, 1, 0);
+  r = run(get("/settings", "", "192.168.4.1"));
+  CHECK(contains(r.events, "ACCEPT r=120;"), "%s", r.events.c_str());
+  r = run(post("/login", "password=x", origin("http://192.168.4.1"), "192.168.4.1"));
+  CHECK(!contains(r.events, "r=226"), "%s", r.events.c_str());
+
+  // off: the pages go to HTTPS, everything else is refused, except on the hotspot
+  https_env(1, WEBAUTH_HTTP_OFF, 0, 0);
+  r = run(get("/"));
+  CHECK(r.status == 302 && r.header("Location") == "https://192.168.1.5/", "%s", r.output.c_str());
+  for(const std::string &req : { get("/json"), get("/reboot"), post("/command", "SetHeatpump=1", origin()), get("/json", bearer("0123")),
+                                 get("/", bearer("0123")), get("/nothing"), get("/ws", WS + origin()) }) {
+    r = run(req);
+    CHECK(r.status == 403 && contains(r.events, "REJECT r=226;") && !contains(r.events, "ACCEPT"), "%s: %s", req.c_str(), r.events.c_str());
+  }
+  r = run(multipart_fw(100, ""));
+  CHECK(!contains(r.events, "ACCEPT"), "%s", r.events.c_str());
+  r = run(get("/generate_204", "", "connectivitycheck.gstatic.com"));
+  CHECK(contains(r.events, "ACCEPT r=80;"), "%s", r.events.c_str());
+  https_env(1, WEBAUTH_HTTP_OFF, 1, 0);
+  r = run(get("/settings", "", "192.168.4.1"));
+  CHECK(contains(r.events, "ACCEPT r=120;"), "hotspot with HTTP off: %s", r.events.c_str());
+  r = run(post("/savesettings", "a=1", origin("http://192.168.4.1"), "192.168.4.1"));
+  CHECK(contains(r.events, "ACCEPT r=110;"), "factory setup on the hotspot: %s", r.events.c_str());
+
+  // over TLS everything works, whatever the HTTP mode
+  https_env(1, WEBAUTH_HTTP_OFF, 0, 1);
+  r = run(get("/settings"));
+  CHECK(contains(r.events, "ACCEPT r=120;"), "%s", r.events.c_str());
+  r = run(get("/json"));
+  CHECK(contains(r.events, "ACCEPT r=20;"), "%s", r.events.c_str());
+  // Origin over TLS: https of the same host (port 443 is not written); an http:// page (anybody on the
+  // path can change it) or another host must not act
+  r = run(post("/command", "SetHeatpump=1", origin("https://192.168.1.5")));
+  CHECK(contains(r.events, "ACCEPT r=100;"), "%s", r.events.c_str());
+  r = run(post("/command", "SetHeatpump=1", origin("https://heishamon.local"), "heishamon.local"));
+  CHECK(contains(r.events, "ACCEPT r=100;"), "%s", r.events.c_str());
+  r = run(post("/command", "SetHeatpump=1", origin("https://heishamon.local:443"), "heishamon.local:443"));
+  CHECK(contains(r.events, "ACCEPT r=100;"), "explicit port: %s", r.events.c_str());
+  r = run(post("/command", "SetHeatpump=1", origin("http://192.168.1.5")));
+  CHECK(r.status == 403 && !contains(r.events, "ACCEPT"), "http Origin over TLS: %s", r.events.c_str());
+  r = run(post("/command", "SetHeatpump=1", origin("https://evil.com")));
+  CHECK(r.status == 403 && !contains(r.events, "ACCEPT"), "%s", r.events.c_str());
+  r = run(get("/ws", WS + origin("http://192.168.1.5")));
+  CHECK(!r.websocket, "websocket with an http Origin over TLS");
+  r = run(get("/ws", WS + origin("https://192.168.1.5")));
+  CHECK(r.websocket && contains(r.events, "ACCEPT r=210;"), "%s", r.events.c_str());
+  // plain HTTP keeps both schemes (an https page of this device is no risk to its http side)
+  https_env(1, WEBAUTH_HTTP_ON, 0, 0);
+  r = run(post("/command", "SetHeatpump=1", origin("https://192.168.1.5")));
+  CHECK(contains(r.events, "ACCEPT r=100;"), "%s", r.events.c_str());
+
+  // the session cookie over HTTPS is Secure (never sent back over plain HTTP)
+  fresh(true);
+  https_env(1, WEBAUTH_HTTP_REDIRECT, 0, 1);
+  r = run(post("/login", "password=correct+horse+battery", origin("https://192.168.1.5")));
+  CHECK(r.status == 302 && contains(r.header("Set-Cookie"), "; Secure") && contains(r.header("Set-Cookie"), "HttpOnly") && r.cookie().size() == 32,
+        "%s", r.output.c_str());
+  std::string tok = r.cookie();
+  r = run(get("/settings", cookie_hdr(tok)));
+  CHECK(contains(r.events, "ACCEPT r=120;"), "%s", r.events.c_str());
+  // the same cookie over plain HTTP (sniffed, or made before HTTPS was on): ignored in Redirect and Off
+  for(uint8_t mode : { WEBAUTH_HTTP_REDIRECT, WEBAUTH_HTTP_OFF }) {
+    https_env(1, mode, 0, 0);
+    for(const std::string &req : { get("/json", cookie_hdr(tok)), post("/command", "SetHeatpump=1", cookie_hdr(tok) + origin()),
+                                   multipart_fw(100, cookie_hdr(tok) + origin()), get("/reboot", cookie_hdr(tok)) }) {
+      r = run(req);
+      CHECK(!contains(r.events, "ACCEPT") && (r.status == 401 || r.status == 403), "mode %d, cookie over HTTP: %s", mode, r.events.c_str());
+    }
+  }
+  // Mode On, the hotspot, and HTTPS not running: the cookie works over HTTP as before
+  https_env(1, WEBAUTH_HTTP_ON, 0, 0);
+  r = run(get("/json", cookie_hdr(tok)));
+  CHECK(contains(r.events, "ACCEPT r=20;"), "%s", r.events.c_str());
+  https_env(1, WEBAUTH_HTTP_OFF, 1, 0);
+  r = run(get("/json", cookie_hdr(tok), "192.168.4.1"));
+  CHECK(contains(r.events, "ACCEPT r=20;"), "hotspot: %s", r.events.c_str());
+  https_env(0, WEBAUTH_HTTP_OFF, 0, 0);
+  r = run(get("/json", cookie_hdr(tok)));
+  CHECK(contains(r.events, "ACCEPT r=20;"), "not running: %s", r.events.c_str());
+  https_env(1, WEBAUTH_HTTP_REDIRECT, 0, 1);
+  r = run(get("/logout", cookie_hdr(tok) + origin("https://192.168.1.5")));
+  CHECK(contains(r.header("Set-Cookie"), "; Secure") && contains(r.header("Set-Cookie"), "Max-Age=0"), "%s", r.output.c_str());
+  https_env(1, WEBAUTH_HTTP_ON, 0, 0);
+  r = run(post("/login", "password=correct+horse+battery", origin()));
+  CHECK(r.status == 302 && r.cookie().size() == 32 && !contains(r.header("Set-Cookie"), "Secure"), "%s", r.output.c_str());
+  // a refused login over HTTP is no try: no lockout, no budget used
+  https_env(1, WEBAUTH_HTTP_REDIRECT, 0, 0);
+  for(int i = 0; i < 20; i++) {
+    r = run(post("/login", "password=wrong+password", origin()));
+    CHECK(contains(r.events, "REJECT r=226;"), "%s", r.events.c_str());
+  }
+  CHECK(webauth_lock_wait_ms(client_ip) == 0 && webauth_lock_clean(client_ip), "refused logins were counted");
+  https_env(0, WEBAUTH_HTTP_ON, 0, 0);
+  fresh(false);
+}
+
 int main(int argc, char **argv) {
   if(argc > 1 && strcmp(argv[1], "--routes") == 0) {
     for(uint8_t i = 0; i < webauth_routes_count; i++) {
@@ -1942,6 +2122,7 @@ int main(int argc, char **argv) {
   test_hosts();
   test_lockout();
   test_routes();
+  test_https();
   test_login_off();
   test_first_password();
   test_close_others();
