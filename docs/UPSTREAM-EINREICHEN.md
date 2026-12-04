@@ -62,8 +62,8 @@ Die fertigen Funktionen sind als einzelne Squash-Commits in `develop` des Forks 
 | Zweig | Commit | Inhalt | Zustand |
 |---|---|---|---|
 | `upstream-webserver` | `dd65273` | Webserver entscheidet vor der Bearbeitung (entspricht #19) | **Eingereicht als #1145.** Inhalt gleich dem Squash-Commit #19 (am 02.12. verglichen) |
-| `web-login` | `ad4e37b` | Webanmeldung (Kopf des PR #1123) | **Veraltet.** Menü-Stand vor #21/#25/#28 (Reiter in den Einstellungen, jetzt Abschnitt im Reiter System), ohne #22-Nacharbeit (Sperre) |
-| `upstream-https` | `bd484c4` | HTTPS | **Veraltet.** Vor #27 (Zertifikatsanzeige, Puffer-Überlauf bereits dort behoben), vor #28 |
+| `web-login` | `ad4e37b` | Webanmeldung (Kopf des PR #1123) | `webauth` entspricht dem Stand nach #22 (Sperre enthalten; am 04.12. verglichen). Oberfläche: eigene Seite /security. Die Verlagerung in den Reiter System (#28) steckt seit dem Neubau im Commit von `upstream-https`. Text und Titel von #1123 trotzdem noch anpassen (Schritt 2) |
+| `upstream-https` | `2f0a860` | HTTPS (#24, #25, #27, #28 ohne Fork-Teile) | **Neu gebaut am 04.12.2026** als ein Commit auf `web-login` (`ad4e37b`, Kopf von #1123) und #1145. Enthält auch die Verlagerung von Webanmeldung und HTTPS direkt in den Reiter System (#28). Restunterschied zu `develop` (`7a1a2e4`) nur: Installer-Befehle, Startseite (#18), Hotspot (#22 Teil A), Vorlaufgrenze (#23), Fork-Releases (#26). „Details“-Links zeigen auf `heishamon/HeishaMon`. Alter Stand war `bd484c4` |
 
 **Neu zu bauen** (es gibt noch keinen Zweig): Einrichtungs-WLAN (#22 Teil A), Vorlaufgrenze (#23), Zugangsstatus (#29), Schnittstelle zu HA (#30).
 
@@ -79,7 +79,7 @@ Jeder Schritt ist ein Zweig, der auf dem vorigen aufbaut („gestapelt“); beim
 | 2 | `upstream-login` (der Zweig `web-login` wird ersetzt, PR #1123 zeigt darauf) | Webanmeldung (#20, #21, Sperre aus #22, Abschnitt im Reiter System aus #25/#28) | 1 | `pr-1123-body.md` |
 | 3 | `upstream-hotspot` | Einrichtungs-WLAN nur auf Knopfdruck (#22 Teil A) | 2 (teilt `webauth`) | neu zu schreiben |
 | 4 | `upstream-flowlimit` | Vorlaufgrenze je Heizfläche (#23) | 1 | neu zu schreiben |
-| 5 | `upstream-https` | HTTPS nur ESP32-S3 (#24, #27, HTTPS-Teil von #28) | 2 | Frage in Issue #1128 zuerst klären. Der Text `comment-1128.md` nennt den Zweig `upstream-https` und gilt erst nach dem Neubau |
+| 5 | `upstream-https` | HTTPS nur ESP32-S3 (#24, #25, #27, #28) | 2 | Zweig neu gebaut (`2f0a860`). Frage in Issue #1128 zuerst klären; `comment-1128.md` passt zum Zweig. **Wird #1123 neu gebaut (Schritt 2), muss `upstream-https` danach erneut darauf gesetzt werden** |
 | 6 | `upstream-access-state` | Zugangsstatus per MQTT (#29) | 2, 5 | neu zu schreiben |
 | 7 | `upstream-ha-interface` | Selbstauskunft, Befehlsbündel, Grundsicherung (#30) | 6 (gleiche Dateien) | neu zu schreiben |
 
